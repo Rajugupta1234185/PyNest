@@ -1,0 +1,1105 @@
+﻿
+import inspect
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
+from fnmatch import fnmatchcase
+from typing import get_type_hints
+
+from fastapi import (
+    FastAPI,
+    Request,
+    HTTPException,
+    Path as FastAPIPath,
+    Query as FastAPIQuery,
+    Body as FastAPIBody,
+    Header as FastAPIHeader,
+    File as FastAPIFile,
+    UploadFile,
+)
+
+from fastapi.responses import (
+    JSONResponse,
+    Response,
+    RedirectResponse,
+)
+
+from fastapi.encoders import jsonable_encoder
+
+from pydantic import TypeAdapter
+
+from pynest.core.container import Container
+from pynest.core.module_registry import ModuleRegistry
+from pynest.core.controller_factory import ControllerFactory
+from pynest.core.route_explorer import RouteExplorer
+from pynest.core.route_validator import RouteValidator
+from pynest.core.resolution_context import ResolutionContext
+from pynest.core.guard_consumer import GuardConsumer
+from pynest.core.execution_context import ExecutionContext
+from pynest.core.exception_filter import ExceptionFilter
+from pynest.core.exception_filter_consumer import ExceptionFilterConsumer
+from pynest.core.interceptor import Interceptor
+from pynest.core.interceptor_consumer import InterceptorConsumer
+from pynest.core.pipe import Pipe, PipeMetadata
+from pynest.core.pipe_consumer import PipeConsumer
+from pynest.core.middleware import Middleware
+from pynest.core.middleware_consumer import MiddlewareConsumer
+from pynest.core.middleware_config import MiddlewareConfiguration
+from pynest.core.parameter_resolver import ParameterResolver
+from pynest.core.exceptions import ModuleDefinitionException
+
+from pynest.integrations.file_validation import (
+    validate_uploaded_parameter,
+)
+
+
+def create_fastapi_app(
+    container: Container,
+    modules: list[type] | None = None,
+    exception_filters: list[type] | None = None,
+    interceptors: list[type] | None = None,
+    pipes: list[type] | None = None,
+    middlewares: list[type] | None = None,
+    **fastapi_options,
+) -> FastAPI:
+
+    # -----------------------------------------
+    # 1. Initialize framework components
+    # -----------------------------------------
+
+    module_registry = ModuleRegistry(container)
+    controller_factory = ControllerFactory(module_registry)
+    route_explorer = RouteExplorer()
+    route_validator = RouteValidator()
+    guard_consumer = GuardConsumer(module_registry)
+
+    exception_filter_consumer = ExceptionFilterConsumer(
+        module_registry
+    )
+
+    interceptor_consumer = InterceptorConsumer(
+        module_registry
+    )
+
+    pipe_consumer = PipeConsumer(module_registry)
+
+    middleware_consumer = MiddlewareConsumer(
+        module_registry
+    )
+
+    parameter_resolver = ParameterResolver()
+
+    global_exception_filters = tuple(exception_filters or ())
+    global_interceptors = tuple(interceptors or ())
+    global_pipes = tuple(pipes or ())
+    global_middlewares = tuple(middlewares or ())
+
+    # -----------------------------------------
+    # 2. Validation helpers
+    # -----------------------------------------
+
+    def validate_classes(classes, base_class, label):
+
+        for implementation in classes:
+
+            if not inspect.isclass(implementation):
+                raise ModuleDefinitionException(
+                    f"{label} must be a class."
+                )
+
+            if not issubclass(implementation, base_class):
+                raise ModuleDefinitionException(
+                    f"{implementation.__name__} must implement "
+                    f"{label}."
+                )
+
+    # -----------------------------------------
+    # 3. Validate global exception filters
+    # -----------------------------------------
+
+    for filter_class in global_exception_filters:
+
+        if not inspect.isclass(filter_class):
+            raise ModuleDefinitionException(
+                "Exception filter must be a class."
+            )
+
+        if not issubclass(filter_class, ExceptionFilter):
+            raise ModuleDefinitionException(
+                f"{filter_class.__name__} must implement ExceptionFilter."
+            )
+
+        caught_exceptions = getattr(
+            filter_class,
+            "__pynest_catch_exceptions__",
+            (),
+        )
+
+        if not isinstance(caught_exceptions, tuple) or not all(
+            inspect.isclass(exc) and issubclass(exc, Exception)
+            for exc in caught_exceptions
+        ):
+            raise ModuleDefinitionException(
+                f"{filter_class.__name__} has invalid exception types."
+            )
+
+    # -----------------------------------------
+    # 4. Validate global interceptors, pipes,
+    #    and middleware
+    # -----------------------------------------
+
+    validate_classes(
+        global_interceptors,
+        Interceptor,
+        "Interceptor",
+    )
+
+    validate_classes(
+        global_pipes,
+        Pipe,
+        "Pipe",
+    )
+
+    validate_classes(
+        global_middlewares,
+        Middleware,
+        "Middleware",
+    )
+
+    # -----------------------------------------
+    # 5. Register modules
+    # -----------------------------------------
+
+    if modules:
+        for module_class in modules:
+            module_registry.register(module_class)
+
+    registered_modules = module_registry.modules
+
+    # -----------------------------------------
+    # 6. Discover module middleware
+    # -----------------------------------------
+
+    module_middleware_configurations = (
+        module_registry.configure_middlewares()
+    )
+
+    for configuration in module_middleware_configurations:
+
+        if not isinstance(
+            configuration,
+            MiddlewareConfiguration,
+        ):
+            raise ModuleDefinitionException(
+                "Invalid middleware configuration."
+            )
+
+        validate_classes(
+            configuration.middlewares,
+            Middleware,
+            "Middleware",
+        )
+
+    # -----------------------------------------
+    # 7. Application lifecycle
+    # -----------------------------------------
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+
+        try:
+            await container.initialize()
+            yield
+
+        finally:
+            await container.shutdown()
+
+    app = FastAPI(
+        lifespan=lifespan,
+        **fastapi_options,
+    )
+
+    # -----------------------------------------
+    # 8. Expose framework components
+    # -----------------------------------------
+
+    app.state.container = container
+    app.state.module_registry = module_registry
+    app.state.controller_factory = controller_factory
+    app.state.route_explorer = route_explorer
+    app.state.guard_consumer = guard_consumer
+    app.state.exception_filter_consumer = exception_filter_consumer
+    app.state.interceptor_consumer = interceptor_consumer
+    app.state.pipe_consumer = pipe_consumer
+    app.state.middleware_consumer = middleware_consumer
+    app.state.parameter_resolver = parameter_resolver
+
+    app.state.global_exception_filters = global_exception_filters
+    app.state.global_interceptors = global_interceptors
+    app.state.global_pipes = global_pipes
+    app.state.global_middlewares = global_middlewares
+
+    app.state.middleware_configurations = (
+        module_middleware_configurations
+    )
+
+    # -----------------------------------------
+    # 9. Discover routes
+    # -----------------------------------------
+
+    all_routes = []
+
+    for module_class in registered_modules:
+
+        module_metadata = getattr(
+            module_class,
+            "__pynest_module__",
+        )
+
+        for controller_class in module_metadata.controllers:
+
+            routes = route_explorer.explore(
+                controller_class
+            )
+
+            for route in routes:
+                all_routes.append(
+                    (route, module_class)
+                )
+
+    # -----------------------------------------
+    # 10. Validate routes
+    # -----------------------------------------
+
+    route_validator.validate([
+        route
+        for route, module_class in all_routes
+    ])
+
+    # -----------------------------------------
+    # 11. Middleware route matching
+    # -----------------------------------------
+
+    def get_module_middlewares(route):
+
+        matched = []
+
+        for configuration in module_middleware_configurations:
+
+            for pattern in configuration.routes:
+
+                if not isinstance(pattern, str):
+                    raise ModuleDefinitionException(
+                        "Middleware route patterns must be strings."
+                    )
+
+                if (
+                    pattern == "*"
+                    or fnmatchcase(route.path, pattern)
+                ):
+                    matched.extend(
+                        configuration.middlewares
+                    )
+                    break
+
+        return tuple(matched)
+
+    # -----------------------------------------
+    # 12. Cookie response helper
+    # -----------------------------------------
+
+    def apply_cookie_operations(response, operations):
+
+        for operation in operations:
+
+            if operation["operation"] == "set":
+
+                response.set_cookie(
+                    key=operation["name"],
+                    value=operation["value"],
+                    max_age=operation["max_age"],
+                    expires=operation["expires"],
+                    path=operation["path"],
+                    domain=operation["domain"],
+                    secure=operation["secure"],
+                    httponly=operation["httponly"],
+                    samesite=operation["samesite"],
+                )
+
+            elif operation["operation"] == "clear":
+
+                response.delete_cookie(
+                    key=operation["name"],
+                    path=operation["path"],
+                    domain=operation["domain"],
+                    secure=operation["secure"],
+                    httponly=operation["httponly"],
+                    samesite=operation["samesite"],
+                )
+
+            else:
+                raise ModuleDefinitionException(
+                    f"Unsupported cookie operation: "
+                    f"'{operation['operation']}'."
+                )
+
+        return response
+
+    # -----------------------------------------
+    # 13. Build request-aware endpoints
+    # -----------------------------------------
+
+    def create_endpoint(route, module_class):
+
+        original_handler = getattr(
+            route.controller,
+            route.handler_name,
+        )
+
+        # -----------------------------------------
+        # 13.1 Response serializer
+        # -----------------------------------------
+
+        serializer = getattr(
+            original_handler,
+            "__pynest_serializer__",
+            None,
+        )
+
+        if serializer is None:
+            serializer = getattr(
+                route.controller,
+                "__pynest_serializer__",
+                None,
+            )
+
+        response_adapter = None
+
+        if serializer is not None:
+            try:
+                response_adapter = TypeAdapter(serializer)
+
+            except Exception as exc:
+                raise ModuleDefinitionException(
+                    f"Invalid response serializer on "
+                    f"{route.controller.__name__}.{route.handler_name}: {exc}"
+                ) from exc
+
+        # -----------------------------------------
+        # 13.2 HTTP response decorator metadata
+        # -----------------------------------------
+
+        http_status_code = getattr(
+            original_handler,
+            "__pynest_http_code__",
+            None,
+        )
+
+        response_headers = getattr(
+            original_handler,
+            "__pynest_headers__",
+            (),
+        )
+
+        redirect_metadata = getattr(
+            original_handler,
+            "__pynest_redirect__",
+            None,
+        )
+
+        # -----------------------------------------
+        # 13.3 Cookie decorator metadata
+        # -----------------------------------------
+
+        cookie_operations = getattr(
+            original_handler,
+            "__pynest_cookies__",
+            (),
+        )
+
+        original_signature = inspect.signature(
+            original_handler
+        )
+
+        parameters = list(
+            original_signature.parameters.values()
+        )
+
+        if parameters and parameters[0].name in {"self", "cls"}:
+            parameters.pop(0)
+
+        try:
+            resolved_hints = get_type_hints(
+                original_handler,
+                include_extras=True,
+            )
+
+        except (NameError, TypeError):
+            resolved_hints = {}
+
+        # -----------------------------------------
+        # 13.4 Convert PyNest parameter metadata
+        #      into FastAPI parameter definitions
+        # -----------------------------------------
+
+        endpoint_parameters = []
+
+        for parameter in parameters:
+
+            annotation = resolved_hints.get(
+                parameter.name,
+                parameter.annotation,
+            )
+
+            metadata = route.parameters.get(
+                parameter.name
+            )
+
+            if metadata is None:
+
+                endpoint_parameters.append(
+                    parameter.replace(
+                        annotation=annotation
+                    )
+                )
+
+                continue
+
+            if metadata.source == "path":
+
+                if metadata.default is not ...:
+                    raise ModuleDefinitionException(
+                        f"Path parameter '{parameter.name}' "
+                        "cannot have a default value."
+                    )
+
+                default = FastAPIPath(
+                    ...,
+                    alias=metadata.name,
+                )
+
+            elif metadata.source == "query":
+
+                default = FastAPIQuery(
+                    metadata.default,
+                    alias=metadata.name,
+                )
+
+            elif metadata.source == "body":
+
+                default = FastAPIBody(
+                    metadata.default,
+                )
+
+            elif metadata.source == "headers":
+
+                default = FastAPIHeader(
+                    metadata.default,
+                    alias=metadata.name,
+                )
+
+            elif metadata.source == "uploaded_file":
+
+                annotation = UploadFile
+
+                default = FastAPIFile(
+                    ...,
+                    alias=metadata.name,
+                )
+
+            elif metadata.source == "uploaded_files":
+
+                annotation = list[UploadFile]
+
+                default = FastAPIFile(
+                    ...,
+                    alias=metadata.name,
+                )
+
+            elif metadata.source in {
+                "request",
+                "current_user",
+                "ip",
+                "cookie",
+            }:
+
+                endpoint_parameters.append(
+                    parameter.replace(
+                        annotation=Request,
+                        default=inspect.Parameter.empty,
+                    )
+                )
+
+                continue
+
+            else:
+
+                raise ModuleDefinitionException(
+                    f"Unsupported parameter source: "
+                    f"'{metadata.source}'."
+                )
+
+            endpoint_parameters.append(
+                parameter.replace(
+                    annotation=annotation,
+                    default=default,
+                )
+            )
+
+        parameters = endpoint_parameters
+
+        # -----------------------------------------
+        # 13.5 Add internal FastAPI Request parameter
+        # -----------------------------------------
+
+        request_parameter_name = "_pynest_request"
+
+        while request_parameter_name in {
+            parameter.name for parameter in parameters
+        }:
+            request_parameter_name += "_"
+
+        request_parameter = inspect.Parameter(
+            request_parameter_name,
+            kind=inspect.Parameter.KEYWORD_ONLY,
+            annotation=Request,
+        )
+
+        insert_index = len(parameters)
+
+        for index, parameter in enumerate(parameters):
+
+            if parameter.kind == inspect.Parameter.VAR_KEYWORD:
+                insert_index = index
+                break
+
+        parameters.insert(
+            insert_index,
+            request_parameter,
+        )
+
+        return_annotation = resolved_hints.get(
+            "return",
+            original_signature.return_annotation,
+        )
+
+        endpoint_signature = inspect.Signature(
+            parameters=parameters,
+            return_annotation=return_annotation,
+        )
+
+        # -----------------------------------------
+        # 13.6 Collect middleware metadata
+        # -----------------------------------------
+
+        controller_middlewares = getattr(
+            route.controller,
+            "__pynest_middlewares__",
+            (),
+        )
+
+        route_middlewares = getattr(
+            original_handler,
+            "__pynest_middlewares__",
+            (),
+        )
+
+        module_middlewares = get_module_middlewares(
+            route
+        )
+
+        all_middlewares = (
+            *global_middlewares,
+            *module_middlewares,
+            *controller_middlewares,
+            *route_middlewares,
+        )
+
+        validate_classes(
+            all_middlewares,
+            Middleware,
+            "Middleware",
+        )
+
+        # -----------------------------------------
+        # 13.7 Endpoint
+        # -----------------------------------------
+
+        async def endpoint(*args, **kwargs):
+
+            request = kwargs.pop(
+                request_parameter_name
+            )
+
+            context = ResolutionContext()
+
+            execution_context = ExecutionContext(
+                controller_class=route.controller,
+                handler=original_handler,
+                request=request,
+            )
+
+            try:
+
+                # -----------------------------------------
+                # 14. Actual request pipeline
+                # -----------------------------------------
+
+                async def execute_request_pipeline(current_request):
+
+                    # -----------------------------------------
+                    # 14.1 Public route detection
+                    # -----------------------------------------
+
+                    is_public = getattr(
+                        original_handler,
+                        "__pynest_public__",
+                        False,
+                    )
+
+                    # -----------------------------------------
+                    # 14.2 Collect guards
+                    # -----------------------------------------
+
+                    controller_guards = getattr(
+                        route.controller,
+                        "__pynest_guards__",
+                        (),
+                    )
+
+                    route_guards = getattr(
+                        original_handler,
+                        "__pynest_guards__",
+                        (),
+                    )
+
+                    guards = (
+                        ()
+                        if is_public
+                        else (
+                            *controller_guards,
+                            *route_guards,
+                        )
+                    )
+
+                    # -----------------------------------------
+                    # 14.3 Execute guards
+                    # -----------------------------------------
+
+                    if guards:
+
+                        allowed = await guard_consumer.can_activate(
+                            module_class=module_class,
+                            guards=guards,
+                            execution_context=execution_context,
+                            resolution_context=context,
+                        )
+
+                        if not allowed:
+                            raise HTTPException(
+                                status_code=403,
+                                detail="Forbidden",
+                            )
+
+                    # -----------------------------------------
+                    # 14.4 Create controller
+                    # -----------------------------------------
+
+                    controller = await controller_factory.create_async(
+                        module_class,
+                        route.controller,
+                        context,
+                    )
+
+                    context.set(
+                        route.controller,
+                        controller,
+                    )
+
+                    await context.initialize_instance(
+                        controller
+                    )
+
+                    handler = getattr(
+                        controller,
+                        route.handler_name,
+                    )
+
+                    # -----------------------------------------
+                    # 15. Bind handler arguments
+                    # -----------------------------------------
+
+                    bound_arguments = (
+                        original_signature.bind_partial(
+                            controller,
+                            *args,
+                            **kwargs,
+                        )
+                    )
+
+                    # -----------------------------------------
+                    # 15.1 Resolve request-derived parameters
+                    # -----------------------------------------
+
+                    for parameter_name, metadata in route.parameters.items():
+
+                        if metadata.source not in {
+                            "request",
+                            "current_user",
+                            "ip",
+                            "cookie",
+                        }:
+                            continue
+
+                        bound_arguments.arguments[
+                            parameter_name
+                        ] = parameter_resolver.resolve(
+                            metadata=metadata,
+                            request=current_request,
+                        )
+
+                    # -----------------------------------------
+                    # 15.2 Apply declared Python defaults
+                    # -----------------------------------------
+
+                    for parameter in original_signature.parameters.values():
+
+                        if parameter.name in {"self", "cls"}:
+                            continue
+
+                        if parameter.name in bound_arguments.arguments:
+                            continue
+
+                        metadata = route.parameters.get(
+                            parameter.name
+                        )
+
+                        if metadata is not None and metadata.default is not ...:
+                            bound_arguments.arguments[
+                                parameter.name
+                            ] = metadata.default
+
+                    # -----------------------------------------
+                    # 15.3 Validate uploaded files
+                    # -----------------------------------------
+
+                    for parameter_name, metadata in route.parameters.items():
+
+                        if metadata.source not in {
+                            "uploaded_file",
+                            "uploaded_files",
+                        }:
+                            continue
+
+                        if parameter_name not in bound_arguments.arguments:
+                            continue
+
+                        await validate_uploaded_parameter(
+                            bound_arguments.arguments[parameter_name],
+                            metadata,
+                        )
+
+                    # -----------------------------------------
+                    # 15.4 Execute pipes
+                    # -----------------------------------------
+
+                    controller_pipes = getattr(
+                        route.controller,
+                        "__pynest_pipes__",
+                        (),
+                    )
+
+                    route_pipes = getattr(
+                        original_handler,
+                        "__pynest_pipes__",
+                        (),
+                    )
+
+                    all_pipes = (
+                        *global_pipes,
+                        *controller_pipes,
+                        *route_pipes,
+                    )
+
+                    for parameter in original_signature.parameters.values():
+
+                        if parameter.name in {"self", "cls"}:
+                            continue
+
+                        if parameter.name not in bound_arguments.arguments:
+                            continue
+
+                        if parameter.kind in {
+                            inspect.Parameter.VAR_POSITIONAL,
+                            inspect.Parameter.VAR_KEYWORD,
+                        }:
+                            continue
+
+                        value = bound_arguments.arguments[
+                            parameter.name
+                        ]
+
+                        metadata = PipeMetadata(
+                            parameter_name=parameter.name,
+                            annotation=resolved_hints.get(
+                                parameter.name,
+                                parameter.annotation,
+                            ),
+                            kind=parameter.kind,
+                            controller=route.controller,
+                            handler=original_handler,
+                        )
+
+                        transformed_value = await pipe_consumer.execute(
+                            module_class=module_class,
+                            pipes=all_pipes,
+                            value=value,
+                            metadata=metadata,
+                            resolution_context=context,
+                        )
+
+                        bound_arguments.arguments[
+                            parameter.name
+                        ] = transformed_value
+
+                    # -----------------------------------------
+                    # 16. Execute controller handler
+                    # -----------------------------------------
+
+                    async def execute_handler():
+
+                        result = handler(
+                            *bound_arguments.args[1:],
+                            **bound_arguments.kwargs,
+                        )
+
+                        if inspect.isawaitable(result):
+                            result = await result
+
+                        return result
+
+                    # -----------------------------------------
+                    # 17. Interceptors
+                    # -----------------------------------------
+
+                    controller_interceptors = getattr(
+                        route.controller,
+                        "__pynest_interceptors__",
+                        (),
+                    )
+
+                    route_interceptors = getattr(
+                        original_handler,
+                        "__pynest_interceptors__",
+                        (),
+                    )
+
+                    all_interceptors = (
+                        *global_interceptors,
+                        *controller_interceptors,
+                        *route_interceptors,
+                    )
+
+                    return await interceptor_consumer.execute(
+                        module_class=module_class,
+                        interceptors=all_interceptors,
+                        context=execution_context,
+                        resolution_context=context,
+                        handler=execute_handler,
+                    )
+
+                # -----------------------------------------
+                # 18. Execute middleware pipeline
+                # -----------------------------------------
+
+                async def call_next(current_request):
+
+                    return await execute_request_pipeline(
+                        current_request
+                    )
+
+                result = await middleware_consumer.execute(
+                    module_class=module_class,
+                    middlewares=all_middlewares,
+                    request=request,
+                    call_next=call_next,
+                    resolution_context=context,
+                )
+
+                # -----------------------------------------
+                # 19. Response serialization
+                # -----------------------------------------
+
+                if (
+                    response_adapter is not None
+                    and not isinstance(result, Response)
+                    and redirect_metadata is None
+                ):
+                    validated_result = response_adapter.validate_python(
+                        result
+                    )
+
+                    result = response_adapter.dump_python(
+                        validated_result,
+                        mode="json",
+                        by_alias=True,
+                    )
+
+                # -----------------------------------------
+                # 20. Redirect handling
+                # -----------------------------------------
+
+                if (
+                    redirect_metadata is not None
+                    and not isinstance(result, Response)
+                ):
+                    response = RedirectResponse(
+                        url=redirect_metadata["url"],
+                        status_code=redirect_metadata["status_code"],
+                        headers=dict(response_headers),
+                    )
+
+                    return apply_cookie_operations(
+                        response,
+                        cookie_operations,
+                    )
+
+                # -----------------------------------------
+                # 21. Direct FastAPI Response handling
+                # -----------------------------------------
+
+                if isinstance(result, Response):
+
+                    for header_name, header_value in response_headers:
+                        result.headers[header_name] = header_value
+
+                    return apply_cookie_operations(
+                        result,
+                        cookie_operations,
+                    )
+
+                # -----------------------------------------
+                # 22. Decorated status codes, headers,
+                #     and cookies
+                # -----------------------------------------
+
+                if (
+                    http_status_code is not None
+                    or response_headers
+                    or cookie_operations
+                ):
+                    headers = {}
+
+                    for header_name, header_value in response_headers:
+                        headers[header_name] = header_value
+
+                    response = JSONResponse(
+                        content=jsonable_encoder(result),
+                        status_code=http_status_code or 200,
+                        headers=headers,
+                    )
+
+                    return apply_cookie_operations(
+                        response,
+                        cookie_operations,
+                    )
+
+                return result
+
+            except Exception as exception:
+
+                # -----------------------------------------
+                # 23. Exception filters
+                # -----------------------------------------
+
+                route_filters = getattr(
+                    original_handler,
+                    "__pynest_filters__",
+                    (),
+                )
+
+                controller_filters = getattr(
+                    route.controller,
+                    "__pynest_filters__",
+                    (),
+                )
+
+                filters = (
+                    *route_filters,
+                    *controller_filters,
+                    *global_exception_filters,
+                )
+
+                filter_result = await exception_filter_consumer.handle(
+                    module_class=module_class,
+                    filters=filters,
+                    exception=exception,
+                    context=execution_context,
+                    resolution_context=context,
+                )
+
+                if filter_result is None:
+                    raise
+
+                if isinstance(filter_result, Response):
+                    return filter_result
+
+                if isinstance(filter_result, dict):
+
+                    status_code = filter_result.get(
+                        "statusCode",
+                        500,
+                    )
+
+                    if (
+                        isinstance(status_code, bool)
+                        or not isinstance(status_code, int)
+                        or not 100 <= status_code <= 599
+                    ):
+                        raise ValueError(
+                            "Exception filter returned an invalid HTTP status code."
+                        )
+
+                    return JSONResponse(
+                        content=filter_result,
+                        status_code=status_code,
+                    )
+
+                raise TypeError(
+                    "Exception filters must return a dictionary, "
+                    "a FastAPI Response, or None."
+                )
+
+            finally:
+
+                # -----------------------------------------
+                # 24. Request lifecycle cleanup
+                # -----------------------------------------
+
+                await context.close()
+
+        endpoint.__name__ = (
+            f"{route.controller.__name__}_{route.handler_name}"
+        )
+
+        endpoint.__signature__ = endpoint_signature
+
+        return endpoint
+
+    # -----------------------------------------
+    # 25. Register endpoints
+    # -----------------------------------------
+
+    for route, module_class in all_routes:
+
+        endpoint = create_endpoint(
+            route,
+            module_class,
+        )
+
+        app.add_api_route(
+            path=route.path,
+            endpoint=endpoint,
+            methods=[route.method],
+        )
+
+    return app
