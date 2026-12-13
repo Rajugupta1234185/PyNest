@@ -75,6 +75,15 @@ from pynest.decorators import (
     ApiHeader,
     ApiBody,
 )
+from pynest.database import (
+    DatabaseModule,
+    DatabaseService,
+    DatabaseOptions,
+    DatabaseConnectionToken,
+    DatabaseServiceToken,
+    get_connection_token,
+    get_database_service_token,
+)
 
 __all__ = [
     "Container",
@@ -135,4 +144,11 @@ __all__ = [
     "ApiParam",
     "ApiHeader",
     "ApiBody",
+    "DatabaseModule",
+    "DatabaseService",
+    "DatabaseOptions",
+    "DatabaseConnectionToken",
+    "DatabaseServiceToken",
+    "get_connection_token",
+    "get_database_service_token",
 ]

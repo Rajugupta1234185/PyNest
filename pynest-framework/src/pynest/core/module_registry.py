@@ -28,6 +28,10 @@ class ModuleRegistry:
 
         self._dynamic_modules = {}
 
+        # Tokens marked as unique providers must not be registered
+        # by more than one module in the same registry.
+        self._unique_provider_owners = {}
+
         self.middleware_consumer = MiddlewareConfigurationConsumer()
         self._middlewares_configured = False
 
@@ -215,6 +219,47 @@ class ModuleRegistry:
         return self._normalize_provider(provider)["provide"]
 
     # -----------------------------------------
+    # Unique provider validation
+    # -----------------------------------------
+
+    def _validate_unique_providers(
+        self,
+        module_class: type,
+        providers: tuple,
+    ):
+        pending = {}
+
+        for provider in providers:
+            token = self._provider_token(provider)
+
+            if not getattr(
+                token,
+                "__pynest_unique_provider__",
+                False,
+            ):
+                continue
+
+            existing_owner = self._unique_provider_owners.get(token)
+
+            if existing_owner is not None:
+                raise ModuleDefinitionException(
+                    f"Unique provider {token!r} is already registered "
+                    f"by module {existing_owner.__name__}; "
+                    f"it cannot also be registered by "
+                    f"{module_class.__name__}."
+                )
+
+            if token in pending:
+                raise ModuleDefinitionException(
+                    f"Unique provider {token!r} is declared more "
+                    f"than once in module {module_class.__name__}."
+                )
+
+            pending[token] = module_class
+
+        return pending
+
+    # -----------------------------------------
     # Provider registration
     # -----------------------------------------
 
@@ -337,8 +382,18 @@ class ModuleRegistry:
             for imported_module in resolved_imports:
                 self._visit(imported_module)
 
+            # Validate all unique tokens before registering this
+            # module's providers, avoiding partial registration
+            # when a duplicate is detected within the module.
+            pending_unique = self._validate_unique_providers(
+                module_class,
+                resolved_metadata.providers,
+            )
+
             for provider in resolved_metadata.providers:
                 self._register_provider(provider)
+
+            self._unique_provider_owners.update(pending_unique)
 
             self.modules.append(module_class)
 
