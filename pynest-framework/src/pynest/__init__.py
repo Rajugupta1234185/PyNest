@@ -131,7 +131,7 @@ __all__ = [
     "SetCookie",
     "ClearCookie",
     "UploadedFile",
-    "UploadedFiles"
+    "UploadedFiles",
     "LoggerModule",
     "LoggerService",
     "LoggerOptions",
