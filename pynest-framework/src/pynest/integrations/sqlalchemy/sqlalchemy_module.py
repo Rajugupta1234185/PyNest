@@ -1,3 +1,4 @@
+
 import inspect
 from collections.abc import Mapping
 from typing import Any, Callable
@@ -14,7 +15,7 @@ from pynest.integrations.sqlalchemy.sqlalchemy_tokens import (
 
 
 def _load_sqlalchemy():
-    """Load synchronous SQLAlchemy components only."""
+    """Load synchronous SQLAlchemy components."""
     try:
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -29,7 +30,7 @@ def _load_sqlalchemy():
 
 
 def _load_sqlalchemy_async():
-    """Load asynchronous SQLAlchemy components only."""
+    """Load asynchronous SQLAlchemy components."""
     try:
         from sqlalchemy.ext.asyncio import (
             async_sessionmaker,
@@ -89,6 +90,11 @@ def _validate_options(options: SQLAlchemyOptions):
     if not isinstance(options.session_options, Mapping):
         raise TypeError("session_options must be a mapping.")
 
+    if "class_" in options.session_options:
+        raise ValueError(
+            "class_ cannot be overridden in session_options."
+        )
+
 
 def _create_engine(url: str, options: SQLAlchemyOptions):
     if not isinstance(url, str) or not url.strip():
@@ -104,6 +110,7 @@ def _create_engine(url: str, options: SQLAlchemyOptions):
 
     create_engine, _ = _load_sqlalchemy()
     return create_engine(url, **engine_options)
+
 
 def _create_engine_factory(options: SQLAlchemyOptions):
     if options.url is not None:
@@ -145,11 +152,6 @@ def _create_session_factory(options: SQLAlchemyOptions):
     if options.is_async:
         _, async_sessionmaker = _load_sqlalchemy_async()
 
-        if "class_" in session_options:
-            raise ValueError(
-                "class_ cannot be overridden for an async session factory."
-            )
-
         def create(engine):
             return async_sessionmaker(
                 bind=engine,
@@ -160,19 +162,6 @@ def _create_session_factory(options: SQLAlchemyOptions):
 
     _, sessionmaker = _load_sqlalchemy()
 
-    if "class_" in session_options:
-        raise ValueError(
-            "class_ cannot be overridden for a synchronous session factory."
-        )
-
-    def create(engine):
-        return sessionmaker(
-            bind=engine,
-            **session_options,
-        )
-
-    return create
-
     def create(engine):
         return sessionmaker(
             bind=engine,
@@ -182,10 +171,14 @@ def _create_session_factory(options: SQLAlchemyOptions):
     return create
 
 
-def _build_dynamic_module(options: SQLAlchemyOptions, imports=()):
+def _build_dynamic_module(
+    options: SQLAlchemyOptions,
+    imports=(),
+):
     _validate_options(options)
 
     connection_token = get_connection_token(options.name)
+
     session_factory_token = (
         get_sqlalchemy_session_factory_token(options.name)
     )
@@ -196,6 +189,7 @@ def _build_dynamic_module(options: SQLAlchemyOptions, imports=()):
         name=options.name,
         use_factory=engine_factory,
         inject=options.inject,
+        imports=tuple(imports),
         disconnect=lambda engine: engine.dispose(),
         is_global=False,
     )
@@ -209,10 +203,7 @@ def _build_dynamic_module(options: SQLAlchemyOptions, imports=()):
 
     return DynamicModule(
         module=SQLAlchemyModule,
-        imports=(
-            *tuple(imports),
-            database_module,
-        ),
+        imports=(database_module,),
         providers=(session_factory_provider,),
         exports=(
             connection_token,
