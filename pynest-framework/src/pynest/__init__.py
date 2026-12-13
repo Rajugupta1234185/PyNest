@@ -21,6 +21,7 @@ from pynest.decorators import (
     Catch,
     UseFilters,
     UseInterceptors,
+    Provider
 )
 
 from pynest.integrations.fastapi import create_fastapi_app
@@ -62,6 +63,18 @@ from pynest.decorators.cookie import (
     ClearCookie,
 )
 
+from pynest.logger import LoggerModule, LoggerService, LoggerOptions
+from pynest.decorators import (
+    ApiTags,
+    ApiOperation,
+    ApiResponse,
+    ApiBearerAuth,
+    ApiBasicAuth,
+    ApiQuery,
+    ApiParam,
+    ApiHeader,
+    ApiBody,
+)
 
 __all__ = [
     "Container",
@@ -70,6 +83,7 @@ __all__ = [
     "RouteExplorer",
     "Injectable",
     "Module",
+    "Provider",
     "Controller",
     "Get",
     "Post",
@@ -109,4 +123,16 @@ __all__ = [
     "ClearCookie",
     "UploadedFile",
     "UploadedFiles"
+    "LoggerModule",
+    "LoggerService",
+    "LoggerOptions",
+    "ApiTags",
+    "ApiOperation",
+    "ApiResponse",
+    "ApiBearerAuth",
+    "ApiBasicAuth",
+    "ApiQuery",
+    "ApiParam",
+    "ApiHeader",
+    "ApiBody",
 ]

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from fnmatch import fnmatchcase
 from typing import get_type_hints
+from pynest.decorators.api import get_api_documentation
 
 from fastapi import (
     FastAPI,
@@ -1085,9 +1086,12 @@ def create_fastapi_app(
 
         return endpoint
 
+      # -----------------------------------------
+    # 25. Register endpoints and documentation
     # -----------------------------------------
-    # 25. Register endpoints
-    # -----------------------------------------
+
+    openapi_documentation = {}
+    openapi_security_schemes = {}
 
     for route, module_class in all_routes:
 
@@ -1096,10 +1100,159 @@ def create_fastapi_app(
             module_class,
         )
 
+        original_handler = getattr(
+            route.controller,
+            route.handler_name,
+        )
+
+        documentation = get_api_documentation(
+            route.controller,
+            original_handler,
+        )
+
+        route_options = {}
+
+        if documentation.tags:
+            route_options["tags"] = list(documentation.tags)
+
+        operation = documentation.operation or {}
+
+        for source_key, fastapi_key in (
+            ("summary", "summary"),
+            ("description", "description"),
+            ("operation_id", "operation_id"),
+            ("deprecated", "deprecated"),
+        ):
+            value = operation.get(source_key)
+
+            if value is not None:
+                route_options[fastapi_key] = value
+
+        if documentation.responses:
+            route_options["responses"] = documentation.responses
+
         app.add_api_route(
             path=route.path,
             endpoint=endpoint,
             methods=[route.method],
+            **route_options,
         )
+
+        openapi_documentation[
+            (route.path, route.method.lower())
+        ] = documentation
+
+        for scheme_name, scheme in documentation.security_schemes:
+            existing = openapi_security_schemes.get(scheme_name)
+
+            if existing is not None and existing != scheme:
+                raise ModuleDefinitionException(
+                    f"Conflicting OpenAPI security scheme: "
+                    f"{scheme_name}"
+                )
+
+            openapi_security_schemes[scheme_name] = scheme
+
+    # -----------------------------------------
+    # 26. Extend FastAPI OpenAPI generation
+    # -----------------------------------------
+
+    original_openapi = app.openapi
+
+    def custom_openapi():
+
+        schema = original_openapi()
+
+        if not schema:
+            return schema
+
+        components = schema.setdefault("components", {})
+
+        security_schemes = components.setdefault(
+            "securitySchemes",
+            {},
+        )
+
+        security_schemes.update(openapi_security_schemes)
+
+        paths = schema.get("paths", {})
+
+        for (path, method), documentation in (
+            openapi_documentation.items()
+        ):
+
+            path_item = paths.get(path)
+
+            if path_item is None:
+                continue
+
+            operation_schema = path_item.get(method)
+
+            if operation_schema is None:
+                continue
+
+            # -------------------------------
+            # Security
+            # -------------------------------
+
+            if documentation.security:
+                operation_schema["security"] = list(
+                    documentation.security
+                )
+
+            # -------------------------------
+            # Additional parameters
+            # -------------------------------
+
+            if documentation.parameters:
+
+                existing_parameters = operation_schema.setdefault(
+                    "parameters",
+                    [],
+                )
+
+                for parameter in documentation.parameters:
+
+                    identity = (
+                        parameter["name"],
+                        parameter["in"],
+                    )
+
+                    existing_index = next(
+                        (
+                            index
+                            for index, existing in enumerate(
+                                existing_parameters
+                            )
+                            if (
+                                existing.get("name"),
+                                existing.get("in"),
+                            ) == identity
+                        ),
+                        None,
+                    )
+
+                    if existing_index is None:
+                        existing_parameters.append(
+                            dict(parameter)
+                        )
+                    else:
+                        existing_parameters[
+                            existing_index
+                        ].update(parameter)
+
+            # -------------------------------
+            # Request body
+            # -------------------------------
+
+            if documentation.request_body is not None:
+
+                operation_schema["requestBody"] = dict(
+                    documentation.request_body
+                )
+
+        return schema
+
+    app.openapi = custom_openapi
 
     return app

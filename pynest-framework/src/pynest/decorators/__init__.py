@@ -1,5 +1,5 @@
 from .injectable import Injectable
-from .module import Module
+from .module import Module, Provider, ModuleMetadata, DynamicModule
 from .controller import Controller
 from pynest.decorators.http import (
     Get,
@@ -14,5 +14,26 @@ from pynest.decorators.metadata import SetMetadata
 from pynest.decorators.catch import Catch
 from pynest.decorators.filters import UseFilters
 from pynest.decorators.use_interceptors import UseInterceptors
+from .api import (
+    ApiTags,
+    ApiOperation,
+    ApiResponse,
+    ApiBearerAuth,
+    ApiBasicAuth,
+    ApiQuery,
+    ApiParam,
+    ApiHeader,
+    ApiBody,
+)
 
-__all__ = ["Injectable", "Module", "Controller", "Get", "Post", "Put" , "Delete", "Patch", "Public", "UseGuards", "SetMetadata", "Catch", "UseFilters", "UseInterceptors"]
+__all__ = ["Injectable", "Module", "DynamicModule", "ModuleMetadata", "Controller", "Get", "Post", "Put" , "Delete", "Patch", "Public", "UseGuards", "SetMetadata", "Catch", "UseFilters", "UseInterceptors", "Provider",
+           "ApiTags",
+            "ApiOperation",
+            "ApiResponse",
+            "ApiBearerAuth",
+            "ApiBasicAuth",
+            "ApiQuery",
+            "ApiParam",
+            "ApiHeader",
+            "ApiBody",
+           ]
