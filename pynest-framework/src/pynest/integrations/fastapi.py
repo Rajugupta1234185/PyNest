@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from fnmatch import fnmatchcase
 from typing import get_type_hints
+
 from pynest.decorators.api import get_api_documentation
 
 from fastapi import (
@@ -35,6 +36,7 @@ from pynest.core.route_explorer import RouteExplorer
 from pynest.core.route_validator import RouteValidator
 from pynest.core.resolution_context import ResolutionContext
 from pynest.core.guard_consumer import GuardConsumer
+from pynest.core.guards import CanActivate
 from pynest.core.execution_context import ExecutionContext
 from pynest.core.exception_filter import ExceptionFilter
 from pynest.core.exception_filter_consumer import ExceptionFilterConsumer
@@ -60,6 +62,7 @@ def create_fastapi_app(
     interceptors: list[type] | None = None,
     pipes: list[type] | None = None,
     middlewares: list[type] | None = None,
+    global_guards: list[type] | tuple[type, ...] | None = None,
     **fastapi_options,
 ) -> FastAPI:
 
@@ -89,6 +92,7 @@ def create_fastapi_app(
 
     parameter_resolver = ParameterResolver()
 
+    global_guards = tuple(global_guards or ())
     global_exception_filters = tuple(exception_filters or ())
     global_interceptors = tuple(interceptors or ())
     global_pipes = tuple(pipes or ())
@@ -114,7 +118,17 @@ def create_fastapi_app(
                 )
 
     # -----------------------------------------
-    # 3. Validate global exception filters
+    # 3. Validate global guards
+    # -----------------------------------------
+
+    validate_classes(
+        global_guards,
+        CanActivate,
+        "Guard",
+    )
+
+    # -----------------------------------------
+    # 4. Validate global exception filters
     # -----------------------------------------
 
     for filter_class in global_exception_filters:
@@ -144,7 +158,7 @@ def create_fastapi_app(
             )
 
     # -----------------------------------------
-    # 4. Validate global interceptors, pipes,
+    # 5. Validate global interceptors, pipes,
     #    and middleware
     # -----------------------------------------
 
@@ -167,7 +181,7 @@ def create_fastapi_app(
     )
 
     # -----------------------------------------
-    # 5. Register modules
+    # 6. Register modules
     # -----------------------------------------
 
     if modules:
@@ -177,7 +191,7 @@ def create_fastapi_app(
     registered_modules = module_registry.modules
 
     # -----------------------------------------
-    # 6. Discover module middleware
+    # 7. Discover module middleware
     # -----------------------------------------
 
     module_middleware_configurations = (
@@ -201,7 +215,7 @@ def create_fastapi_app(
         )
 
     # -----------------------------------------
-    # 7. Application lifecycle
+    # 8. Application lifecycle
     # -----------------------------------------
 
     @asynccontextmanager
@@ -220,7 +234,7 @@ def create_fastapi_app(
     )
 
     # -----------------------------------------
-    # 8. Expose framework components
+    # 9. Expose framework components
     # -----------------------------------------
 
     app.state.container = container
@@ -234,6 +248,7 @@ def create_fastapi_app(
     app.state.middleware_consumer = middleware_consumer
     app.state.parameter_resolver = parameter_resolver
 
+    app.state.global_guards = global_guards
     app.state.global_exception_filters = global_exception_filters
     app.state.global_interceptors = global_interceptors
     app.state.global_pipes = global_pipes
@@ -244,7 +259,7 @@ def create_fastapi_app(
     )
 
     # -----------------------------------------
-    # 9. Discover routes
+    # 10. Discover routes
     # -----------------------------------------
 
     all_routes = []
@@ -268,7 +283,7 @@ def create_fastapi_app(
                 )
 
     # -----------------------------------------
-    # 10. Validate routes
+    # 11. Validate routes
     # -----------------------------------------
 
     route_validator.validate([
@@ -277,7 +292,7 @@ def create_fastapi_app(
     ])
 
     # -----------------------------------------
-    # 11. Middleware route matching
+    # 12. Middleware route matching
     # -----------------------------------------
 
     def get_module_middlewares(route):
@@ -305,7 +320,7 @@ def create_fastapi_app(
         return tuple(matched)
 
     # -----------------------------------------
-    # 12. Cookie response helper
+    # 13. Cookie response helper
     # -----------------------------------------
 
     def apply_cookie_operations(response, operations):
@@ -346,7 +361,7 @@ def create_fastapi_app(
         return response
 
     # -----------------------------------------
-    # 13. Build request-aware endpoints
+    # 14. Build request-aware endpoints
     # -----------------------------------------
 
     def create_endpoint(route, module_class):
@@ -357,7 +372,7 @@ def create_fastapi_app(
         )
 
         # -----------------------------------------
-        # 13.1 Response serializer
+        # 14.1 Response serializer
         # -----------------------------------------
 
         serializer = getattr(
@@ -386,7 +401,7 @@ def create_fastapi_app(
                 ) from exc
 
         # -----------------------------------------
-        # 13.2 HTTP response decorator metadata
+        # 14.2 HTTP response decorator metadata
         # -----------------------------------------
 
         http_status_code = getattr(
@@ -408,7 +423,7 @@ def create_fastapi_app(
         )
 
         # -----------------------------------------
-        # 13.3 Cookie decorator metadata
+        # 14.3 Cookie decorator metadata
         # -----------------------------------------
 
         cookie_operations = getattr(
@@ -438,7 +453,7 @@ def create_fastapi_app(
             resolved_hints = {}
 
         # -----------------------------------------
-        # 13.4 Convert PyNest parameter metadata
+        # 14.4 Convert PyNest parameter metadata
         #      into FastAPI parameter definitions
         # -----------------------------------------
 
@@ -549,7 +564,7 @@ def create_fastapi_app(
         parameters = endpoint_parameters
 
         # -----------------------------------------
-        # 13.5 Add internal FastAPI Request parameter
+        # 14.5 Add internal FastAPI Request parameter
         # -----------------------------------------
 
         request_parameter_name = "_pynest_request"
@@ -589,7 +604,7 @@ def create_fastapi_app(
         )
 
         # -----------------------------------------
-        # 13.6 Collect middleware metadata
+        # 14.6 Collect middleware metadata
         # -----------------------------------------
 
         controller_middlewares = getattr(
@@ -622,7 +637,7 @@ def create_fastapi_app(
         )
 
         # -----------------------------------------
-        # 13.7 Endpoint
+        # 14.7 Endpoint
         # -----------------------------------------
 
         async def endpoint(*args, **kwargs):
@@ -642,13 +657,13 @@ def create_fastapi_app(
             try:
 
                 # -----------------------------------------
-                # 14. Actual request pipeline
+                # 15. Actual request pipeline
                 # -----------------------------------------
 
                 async def execute_request_pipeline(current_request):
 
                     # -----------------------------------------
-                    # 14.1 Public route detection
+                    # 15.1 Public route detection
                     # -----------------------------------------
 
                     is_public = getattr(
@@ -658,7 +673,7 @@ def create_fastapi_app(
                     )
 
                     # -----------------------------------------
-                    # 14.2 Collect guards
+                    # 15.2 Collect controller and route guards
                     # -----------------------------------------
 
                     controller_guards = getattr(
@@ -673,7 +688,8 @@ def create_fastapi_app(
                         (),
                     )
 
-                    guards = (
+                    # Public routes bypass local guards only.
+                    local_guards = (
                         ()
                         if is_public
                         else (
@@ -683,7 +699,25 @@ def create_fastapi_app(
                     )
 
                     # -----------------------------------------
-                    # 14.3 Execute guards
+                    # 15.3 Combine global and local guards
+                    # -----------------------------------------
+
+                    # Global guards always execute first.
+                    #
+                    # dict.fromkeys preserves registration order
+                    # and prevents duplicate guard execution.
+
+                    guards = tuple(
+                        dict.fromkeys(
+                            (
+                                *global_guards,
+                                *local_guards,
+                            )
+                        )
+                    )
+
+                    # -----------------------------------------
+                    # 15.4 Execute guards
                     # -----------------------------------------
 
                     if guards:
@@ -702,7 +736,7 @@ def create_fastapi_app(
                             )
 
                     # -----------------------------------------
-                    # 14.4 Create controller
+                    # 15.5 Create controller
                     # -----------------------------------------
 
                     controller = await controller_factory.create_async(
@@ -726,7 +760,7 @@ def create_fastapi_app(
                     )
 
                     # -----------------------------------------
-                    # 15. Bind handler arguments
+                    # 16. Bind handler arguments
                     # -----------------------------------------
 
                     bound_arguments = (
@@ -738,7 +772,7 @@ def create_fastapi_app(
                     )
 
                     # -----------------------------------------
-                    # 15.1 Resolve request-derived parameters
+                    # 16.1 Resolve request-derived parameters
                     # -----------------------------------------
 
                     for parameter_name, metadata in route.parameters.items():
@@ -759,7 +793,7 @@ def create_fastapi_app(
                         )
 
                     # -----------------------------------------
-                    # 15.2 Apply declared Python defaults
+                    # 16.2 Apply declared Python defaults
                     # -----------------------------------------
 
                     for parameter in original_signature.parameters.values():
@@ -780,7 +814,7 @@ def create_fastapi_app(
                             ] = metadata.default
 
                     # -----------------------------------------
-                    # 15.3 Validate uploaded files
+                    # 16.3 Validate uploaded files
                     # -----------------------------------------
 
                     for parameter_name, metadata in route.parameters.items():
@@ -800,7 +834,7 @@ def create_fastapi_app(
                         )
 
                     # -----------------------------------------
-                    # 15.4 Execute pipes
+                    # 16.4 Execute pipes
                     # -----------------------------------------
 
                     controller_pipes = getattr(
@@ -863,7 +897,7 @@ def create_fastapi_app(
                         ] = transformed_value
 
                     # -----------------------------------------
-                    # 16. Execute controller handler
+                    # 17. Execute controller handler
                     # -----------------------------------------
 
                     async def execute_handler():
@@ -879,7 +913,7 @@ def create_fastapi_app(
                         return result
 
                     # -----------------------------------------
-                    # 17. Interceptors
+                    # 18. Interceptors
                     # -----------------------------------------
 
                     controller_interceptors = getattr(
@@ -909,7 +943,7 @@ def create_fastapi_app(
                     )
 
                 # -----------------------------------------
-                # 18. Execute middleware pipeline
+                # 19. Execute middleware pipeline
                 # -----------------------------------------
 
                 async def call_next(current_request):
@@ -927,7 +961,7 @@ def create_fastapi_app(
                 )
 
                 # -----------------------------------------
-                # 19. Response serialization
+                # 20. Response serialization
                 # -----------------------------------------
 
                 if (
@@ -946,7 +980,7 @@ def create_fastapi_app(
                     )
 
                 # -----------------------------------------
-                # 20. Redirect handling
+                # 21. Redirect handling
                 # -----------------------------------------
 
                 if (
@@ -965,7 +999,7 @@ def create_fastapi_app(
                     )
 
                 # -----------------------------------------
-                # 21. Direct FastAPI Response handling
+                # 22. Direct FastAPI Response handling
                 # -----------------------------------------
 
                 if isinstance(result, Response):
@@ -979,7 +1013,7 @@ def create_fastapi_app(
                     )
 
                 # -----------------------------------------
-                # 22. Decorated status codes, headers,
+                # 23. Decorated status codes, headers,
                 #     and cookies
                 # -----------------------------------------
 
@@ -1009,7 +1043,7 @@ def create_fastapi_app(
             except Exception as exception:
 
                 # -----------------------------------------
-                # 23. Exception filters
+                # 24. Exception filters
                 # -----------------------------------------
 
                 route_filters = getattr(
@@ -1073,7 +1107,7 @@ def create_fastapi_app(
             finally:
 
                 # -----------------------------------------
-                # 24. Request lifecycle cleanup
+                # 25. Request lifecycle cleanup
                 # -----------------------------------------
 
                 await context.close()
@@ -1086,8 +1120,8 @@ def create_fastapi_app(
 
         return endpoint
 
-      # -----------------------------------------
-    # 25. Register endpoints and documentation
+    # -----------------------------------------
+    # 26. Register endpoints and documentation
     # -----------------------------------------
 
     openapi_documentation = {}
@@ -1154,7 +1188,7 @@ def create_fastapi_app(
             openapi_security_schemes[scheme_name] = scheme
 
     # -----------------------------------------
-    # 26. Extend FastAPI OpenAPI generation
+    # 27. Extend FastAPI OpenAPI generation
     # -----------------------------------------
 
     original_openapi = app.openapi
