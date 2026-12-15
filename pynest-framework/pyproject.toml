@@ -17,6 +17,7 @@ sqlalchemy = ["sqlalchemy>=2.0,<3.0"]
 postgresql = ["asyncpg>=0.30,<1.0"]
 mongodb = ["pymongo>=4.13,<5"]
 beanie = ["beanie>=2.0,<3.0"]
+redis = ["redis>=5.0,<8.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
