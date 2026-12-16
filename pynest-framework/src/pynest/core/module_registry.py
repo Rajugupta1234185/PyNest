@@ -79,6 +79,10 @@ class ModuleRegistry:
                 tuple(base_metadata.exports)
                 + tuple(module.exports)
             )),
+            gateways=(
+                tuple(getattr(base_metadata, "gateways", ()))
+                + tuple(getattr(module, "gateways", ()))
+            ),
         )
 
         dynamic_class = type(
@@ -375,6 +379,9 @@ class ModuleRegistry:
                 controllers=tuple(metadata.controllers),
                 imports=resolved_imports,
                 exports=tuple(metadata.exports),
+                gateways=tuple(
+                    getattr(metadata, "gateways", ())
+                ),
             )
 
             module_class.__pynest_module__ = resolved_metadata

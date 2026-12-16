@@ -89,6 +89,15 @@ from pynest.database import (
 from pynest.decorators.cache_ttl import CacheTTL
 from pynest.interceptors.cache_interceptor import CacheInterceptor
 from pynest.decorators import CacheLock
+from pynest.decorators.parameter_decorators import (
+    ConnectedSocket,
+    MessageBody,
+)
+from pynest.decorators.websocket import (
+    WebSocketGateway,
+    SubscribeMessage,
+)
+from pynest.core.websocket_rooms import WebSocketGatewayBase
 __all__ = [
     "Container",
     "ModuleRegistry",
@@ -159,5 +168,10 @@ __all__ = [
     "CacheInterceptor",
     "CacheLock",
     "Sse",
-    "SSEvent"
+    "SSEvent",
+    "ConnectedSocket",
+    "MessageBody",
+    "WebSocketGateway",
+    "SubscribeMessage",
+    "WebSocketGatewayBase"
 ]

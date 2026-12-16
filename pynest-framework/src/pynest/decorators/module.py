@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -23,6 +22,7 @@ class ModuleMetadata:
     controllers: tuple = ()
     imports: tuple = ()
     exports: tuple = ()
+    gateways: tuple = ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -33,6 +33,7 @@ class DynamicModule:
     imports: tuple = ()
     exports: tuple = ()
     global_module: bool = False
+    gateways: tuple = ()
 
 
 def Module(
@@ -41,12 +42,14 @@ def Module(
     controllers=(),
     imports=(),
     exports=(),
+    gateways=(),
 ):
     metadata = ModuleMetadata(
         providers=tuple(providers),
         controllers=tuple(controllers),
         imports=tuple(imports),
         exports=tuple(exports),
+        gateways=tuple(gateways),
     )
 
     def decorator(module_class):

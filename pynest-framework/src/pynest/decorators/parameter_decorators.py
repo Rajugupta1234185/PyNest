@@ -136,3 +136,15 @@ def CurrentUser() -> ParameterDecorator:
 
 def Ip() -> ParameterDecorator:
     return ParameterDecorator(ParameterMetadata(source="ip"))
+
+
+def ConnectedSocket() -> ParameterDecorator:
+    return ParameterDecorator(
+        ParameterMetadata(source="websocket")
+    )
+
+
+def MessageBody() -> ParameterDecorator:
+    return ParameterDecorator(
+        ParameterMetadata(source="message_body")
+    )

@@ -31,6 +31,10 @@ from pynest.decorators.cache_key import CacheKey
 from pynest.decorators.cache_evict import CacheEvict
 from pynest.decorators.cache_put import CachePut
 from pynest.decorators.cache_lock import CacheLock
+from pynest.decorators.websocket import (
+    WebSocketGateway,
+    SubscribeMessage,
+)
 
 __all__ = ["Injectable", "Module", "DynamicModule", "ModuleMetadata", "Controller", "Get", "Post", "Put" , "Delete", "Patch", "Public", "UseGuards", "SetMetadata", "Catch", "UseFilters", "UseInterceptors", "Provider",
            "ApiTags",
@@ -47,5 +51,7 @@ __all__ = ["Injectable", "Module", "DynamicModule", "ModuleMetadata", "Controlle
             "CacheEvict",
             "CachePut",
             "CacheLock",
-            "Sse"
+            "Sse",
+            "WebSocketGateway",
+            "SubscribeMessage"
            ]

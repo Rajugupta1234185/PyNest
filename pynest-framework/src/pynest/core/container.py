@@ -35,6 +35,12 @@ class Container:
     def _track_instance(self, instance: Any):
         self._created_instances.append(instance)
 
+    def _track_transient(self, instance, context):
+        if context is not None:
+            context.track_instance(instance)
+        else:
+            self._track_instance(instance)
+
     # -----------------------------------------
     # Register class-based providers
     # -----------------------------------------
@@ -171,7 +177,7 @@ class Container:
             context.set(token, instance)
 
         else:
-            self._track_instance(instance)
+            self._track_transient(instance, context)
 
         return instance
 
@@ -243,7 +249,10 @@ class Container:
             await context.initialize_instance(instance)
 
         else:
-            self._track_instance(instance)
+            self._track_transient(instance, context)
+
+            if context is not None:
+                await context.initialize_instance(instance)
 
         return instance
 
@@ -332,7 +341,7 @@ class Container:
             context.set(token, instance)
 
         else:
-            self._track_instance(instance)
+            self._track_transient(instance, context)
 
         return instance
 
@@ -410,7 +419,6 @@ class Container:
             context,
         )
 
-    
     async def _resolve_async_with(
         self,
         token,
@@ -470,7 +478,10 @@ class Container:
             await context.initialize_instance(instance)
 
         else:
-            self._track_instance(instance)
+            self._track_transient(instance, context)
+
+            if context is not None:
+                await context.initialize_instance(instance)
 
         return instance
 

@@ -41,24 +41,17 @@ class InterceptorConsumer:
 
             if not issubclass(interceptor_class, Interceptor):
                 raise ModuleDefinitionException(
-                    f"{interceptor_class.__name__} must implement Interceptor."
+                    f"{interceptor_class.__name__} "
+                    "must implement Interceptor."
                 )
 
-            interceptor = (
-                await self.module_registry.instantiate_async(
-                    module_class,
-                    interceptor_class,
-                    resolution_context,
-                )
-            )
-
-            resolution_context.set(
+            # Resolve through the normal provider system.
+            # This preserves singleton, request, and transient scopes,
+            # along with constructor dependency injection.
+            interceptor = await self.module_registry.resolve_async(
+                module_class,
                 interceptor_class,
-                interceptor,
-            )
-
-            await resolution_context.initialize_instance(
-                interceptor
+                resolution_context,
             )
 
             async def next_handler():

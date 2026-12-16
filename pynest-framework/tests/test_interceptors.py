@@ -119,7 +119,10 @@ class GlobalInterceptorController:
         return {"message": "success"}
 
 
-@Module(controllers=[GlobalInterceptorController])
+@Module(
+    controllers=[GlobalInterceptorController],
+    providers=[GlobalInterceptor],
+)
 class GlobalInterceptorModule:
     pass
 
@@ -136,7 +139,10 @@ class ControllerInterceptorController:
         return {"message": "success"}
 
 
-@Module(controllers=[ControllerInterceptorController])
+@Module(
+    controllers=[ControllerInterceptorController],
+    providers=[ControllerInterceptor],
+)
 class ControllerInterceptorModule:
     pass
 
@@ -153,7 +159,10 @@ class RouteInterceptorController:
         return {"message": "success"}
 
 
-@Module(controllers=[RouteInterceptorController])
+@Module(
+    controllers=[RouteInterceptorController],
+    providers=[RouteInterceptor],
+)
 class RouteInterceptorModule:
     pass
 
@@ -171,7 +180,14 @@ class InterceptorOrderController:
         return {"message": "success"}
 
 
-@Module(controllers=[InterceptorOrderController])
+@Module(
+    controllers=[InterceptorOrderController],
+    providers=[
+        GlobalInterceptor,
+        ControllerInterceptor,
+        RouteInterceptor,
+    ],
+)
 class InterceptorOrderModule:
     pass
 
@@ -187,7 +203,10 @@ class TransformInterceptorController:
         return {"message": "success"}
 
 
-@Module(controllers=[TransformInterceptorController])
+@Module(
+    controllers=[TransformInterceptorController],
+    providers=[ResponseTransformInterceptor],
+)
 class TransformInterceptorModule:
     pass
 
@@ -204,7 +223,10 @@ class AsyncInterceptorController:
         return {"message": "success"}
 
 
-@Module(controllers=[AsyncInterceptorController])
+@Module(
+    controllers=[AsyncInterceptorController],
+    providers=[AsyncInterceptor],
+)
 class AsyncInterceptorModule:
     pass
 
@@ -221,7 +243,10 @@ class ShortCircuitController:
         return {"message": "original"}
 
 
-@Module(controllers=[ShortCircuitController])
+@Module(
+    controllers=[ShortCircuitController],
+    providers=[SyncShortCircuitInterceptor],
+)
 class ShortCircuitModule:
     pass
 
@@ -237,7 +262,13 @@ class MultipleInterceptorController:
         return {"message": "success"}
 
 
-@Module(controllers=[MultipleInterceptorController])
+@Module(
+    controllers=[MultipleInterceptorController],
+    providers=[
+        FirstGlobalInterceptor,
+        SecondGlobalInterceptor,
+    ],
+)
 class MultipleInterceptorModule:
     pass
 
@@ -254,15 +285,15 @@ class ExceptionInterceptorController:
         raise RuntimeError("Something went wrong")
 
 
-@Module(controllers=[ExceptionInterceptorController])
+@Module(
+    controllers=[ExceptionInterceptorController],
+    providers=[ExceptionInterceptor],
+)
 class ExceptionInterceptorModule:
     pass
 
 
 # 10. Route interceptor isolation
-#
-# Both routes belong to one controller.
-# Only the first route has an interceptor.
 
 @Controller("/route-isolation")
 class RouteIsolationController:
@@ -279,7 +310,10 @@ class RouteIsolationController:
         return {"message": "normal"}
 
 
-@Module(controllers=[RouteIsolationController])
+@Module(
+    controllers=[RouteIsolationController],
+    providers=[RouteInterceptor],
+)
 class RouteIsolationModule:
     pass
 
