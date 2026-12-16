@@ -1,7 +1,7 @@
 ﻿
 import inspect
 from contextlib import asynccontextmanager
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from fnmatch import fnmatchcase
 from typing import get_type_hints
 
@@ -23,6 +23,7 @@ from fastapi.responses import (
     JSONResponse,
     Response,
     RedirectResponse,
+    StreamingResponse,
 )
 
 from fastapi.encoders import jsonable_encoder
@@ -49,6 +50,7 @@ from pynest.core.middleware_consumer import MiddlewareConsumer
 from pynest.core.middleware_config import MiddlewareConfiguration
 from pynest.core.parameter_resolver import ParameterResolver
 from pynest.core.exceptions import ModuleDefinitionException
+from pynest.core.sse import encode_sse_stream
 
 from pynest.integrations.file_validation import (
     validate_uploaded_parameter,
@@ -648,6 +650,11 @@ def create_fastapi_app(
 
             context = ResolutionContext()
 
+            # SSE streams outlive the endpoint function.
+            # Their request scope must remain open until
+            # the streaming generator finishes or is cancelled.
+            defer_context_cleanup = False
+
             execution_context = ExecutionContext(
                 controller_class=route.controller,
                 handler=original_handler,
@@ -701,11 +708,6 @@ def create_fastapi_app(
                     # -----------------------------------------
                     # 15.3 Combine global and local guards
                     # -----------------------------------------
-
-                    # Global guards always execute first.
-                    #
-                    # dict.fromkeys preserves registration order
-                    # and prevents duplicate guard execution.
 
                     guards = tuple(
                         dict.fromkeys(
@@ -961,6 +963,78 @@ def create_fastapi_app(
                 )
 
                 # -----------------------------------------
+                # 19.1 Server-Sent Events
+                # -----------------------------------------
+
+                response_type = getattr(
+                    route,
+                    "response_type",
+                    "http",
+                )
+
+                if response_type == "sse":
+
+                    if isinstance(result, Response):
+                        raise TypeError(
+                            "SSE handlers must return an iterable "
+                            "of events, not a FastAPI Response."
+                        )
+
+                    if (
+                        isinstance(
+                            result,
+                            (str, bytes, bytearray, dict),
+                        )
+                        or not (
+                            isinstance(result, AsyncIterable)
+                            or isinstance(result, Iterable)
+                        )
+                    ):
+                        raise TypeError(
+                            "SSE handlers must return a synchronous "
+                            "or asynchronous iterable."
+                        )
+
+                    async def stream_content():
+
+                        try:
+                            async for chunk in encode_sse_stream(
+                                result
+                            ):
+                                yield chunk
+
+                        finally:
+                            # Keep request-scoped dependencies alive
+                            # while the client is receiving the stream.
+                            await context.close()
+
+                    sse_headers = {
+                        "Cache-Control": "no-cache",
+                        "Connection": "keep-alive",
+                        "X-Accel-Buffering": "no",
+                    }
+
+                    for header_name, header_value in response_headers:
+                        sse_headers[header_name] = header_value
+
+                    response = StreamingResponse(
+                        stream_content(),
+                        media_type="text/event-stream",
+                        headers=sse_headers,
+                        status_code=http_status_code or 200,
+                    )
+
+                    apply_cookie_operations(
+                        response,
+                        cookie_operations,
+                    )
+
+                    # Cleanup is now owned by stream_content().
+                    defer_context_cleanup = True
+
+                    return response
+
+                # -----------------------------------------
                 # 20. Response serialization
                 # -----------------------------------------
 
@@ -1110,7 +1184,8 @@ def create_fastapi_app(
                 # 25. Request lifecycle cleanup
                 # -----------------------------------------
 
-                await context.close()
+                if not defer_context_cleanup:
+                    await context.close()
 
         endpoint.__name__ = (
             f"{route.controller.__name__}_{route.handler_name}"

@@ -18,6 +18,7 @@ class RouteDefinition:
     parameters: dict[str, ParameterMetadata] = field(
         default_factory=dict
     )
+    response_type: str = "http"
 
 
 class RouteExplorer:
@@ -33,6 +34,11 @@ class RouteExplorer:
         "ip",
         "uploaded_file",
         "uploaded_files",
+    }
+
+    SUPPORTED_RESPONSE_TYPES = {
+        "http",
+        "sse",
     }
 
     def explore(self, controller_class: type) -> list[RouteDefinition]:
@@ -69,6 +75,23 @@ class RouteExplorer:
             if route_metadata is None:
                 continue
 
+            response_type = getattr(
+                route_metadata,
+                "response_type",
+                "http",
+            )
+
+            if response_type not in self.SUPPORTED_RESPONSE_TYPES:
+                raise ModuleDefinitionException(
+                    f"Unsupported response type '{response_type}' "
+                    f"on {controller_class.__name__}.{handler_name}."
+                )
+
+            if response_type == "sse" and route_metadata.method.upper() != "GET":
+                raise ModuleDefinitionException(
+                    "SSE routes must use the GET HTTP method."
+                )
+
             path = self._combine_paths(
                 prefix,
                 route_metadata.path,
@@ -85,6 +108,7 @@ class RouteExplorer:
                     method=route_metadata.method,
                     path=path,
                     parameters=parameter_metadata,
+                    response_type=response_type,
                 )
             )
 

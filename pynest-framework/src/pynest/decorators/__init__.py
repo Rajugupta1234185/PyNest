@@ -7,6 +7,7 @@ from pynest.decorators.http import (
     Put,
     Delete,
     Patch,
+    Sse
 )
 from pynest.decorators.public import Public
 from pynest.decorators.guards import UseGuards
@@ -45,5 +46,6 @@ __all__ = ["Injectable", "Module", "DynamicModule", "ModuleMetadata", "Controlle
             "CacheKey",
             "CacheEvict",
             "CachePut",
-            "CacheLock"
+            "CacheLock",
+            "Sse"
            ]

@@ -21,7 +21,8 @@ from pynest.decorators import (
     Catch,
     UseFilters,
     UseInterceptors,
-    Provider
+    Provider,
+    Sse
 )
 
 from pynest.integrations.fastapi import create_fastapi_app
@@ -29,6 +30,7 @@ from pynest.integrations.fastapi import create_fastapi_app
 from pynest.core import (
     ExceptionFilter,
     Interceptor,
+    SSEvent
 )
 
 from pynest.core.middleware import Middleware
@@ -155,5 +157,7 @@ __all__ = [
     "get_database_service_token",
     "CacheTTL",
     "CacheInterceptor",
-    "CacheLock"
+    "CacheLock",
+    "Sse",
+    "SSEvent"
 ]
