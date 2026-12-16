@@ -57,6 +57,12 @@ from pynest.integrations.file_validation import (
     validate_uploaded_parameter,
 )
 
+from pynest.scheduler import (
+    SchedulerDiscovery,
+    SchedulerModule,
+    SchedulerService,
+)
+
 
 def create_fastapi_app(
     container: Container,
@@ -200,6 +206,29 @@ def create_fastapi_app(
     registered_modules = module_registry.modules
 
     # -----------------------------------------
+    # 6.1 Detect SchedulerModule
+    # -----------------------------------------
+
+    scheduler_modules = [
+        module_class
+        for module_class in registered_modules
+        if inspect.isclass(module_class)
+        and issubclass(module_class, SchedulerModule)
+    ]
+
+    if len(scheduler_modules) > 1:
+        raise ModuleDefinitionException(
+            "Only one SchedulerModule can be registered "
+            "in an application."
+        )
+
+    scheduler_module_class = (
+        scheduler_modules[0]
+        if scheduler_modules
+        else None
+    )
+
+    # -----------------------------------------
     # 7. Discover module middleware
     # -----------------------------------------
 
@@ -227,41 +256,87 @@ def create_fastapi_app(
     # 8. Application lifecycle
     # -----------------------------------------
 
-       # -----------------------------------------
-    # 8. Application lifecycle
-    # -----------------------------------------
-
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         websocket_manager = websocket_manager_holder["manager"]
+        scheduler_service = None
 
         try:
-            # Initialize providers registered during module discovery.
+            # -----------------------------------------
+            # 8.1 Initialize application providers
+            # -----------------------------------------
+
             await container.initialize()
 
-            # Instantiate and initialize application-lifetime gateways.
+            # -----------------------------------------
+            # 8.2 Initialize WebSocket gateways
+            # -----------------------------------------
+
             if websocket_manager is not None:
                 await websocket_manager.initialize()
 
-            # Keep this second initialization, as in your existing
-            # adapter, so providers created during gateway construction
-            # receive their container lifecycle initialization.
+            # Providers created during gateway construction
+            # must also receive their lifecycle initialization.
             await container.initialize()
+
+            # -----------------------------------------
+            # 8.3 Initialize scheduler
+            # -----------------------------------------
+
+            if scheduler_module_class is not None:
+
+                scheduler_service = (
+                    await module_registry.resolve_async(
+                        scheduler_module_class,
+                        SchedulerService,
+                    )
+                )
+
+                app.state.scheduler_service = scheduler_service
+
+                scheduler_discovery = SchedulerDiscovery(
+                    module_registry=module_registry,
+                    scheduler_registry=scheduler_service.registry,
+                )
+
+                app.state.scheduler_discovery = scheduler_discovery
+
+                # Discover decorated methods on application providers.
+                await scheduler_discovery.discover()
+
+                # Initialize providers instantiated during discovery.
+                await container.initialize()
+
+                # Start scheduled jobs after provider initialization.
+                await scheduler_service.start()
 
             yield
 
         finally:
-            # Gateway instances depend on application providers.
-            # Destroy gateways before shutting down the container.
+            # -----------------------------------------
+            # 8.4 Stop scheduler
+            # -----------------------------------------
+
             try:
-                if websocket_manager is not None:
-                    await websocket_manager.shutdown()
+                if scheduler_service is not None:
+                    await scheduler_service.stop()
 
             finally:
-                # Always shut down the application container,
-                # even if gateway shutdown raises an exception.
-                await container.shutdown()
+                # -----------------------------------------
+                # 8.5 Shut down WebSocket gateways
+                # -----------------------------------------
+
+                try:
+                    if websocket_manager is not None:
+                        await websocket_manager.shutdown()
+
+                finally:
+                    # -----------------------------------------
+                    # 8.6 Shut down application container
+                    # -----------------------------------------
+
+                    await container.shutdown()
 
     app = FastAPI(
         lifespan=lifespan,
@@ -297,6 +372,10 @@ def create_fastapi_app(
     app.state.parameter_resolver = parameter_resolver
 
     app.state.websocket_gateway_manager = websocket_manager
+
+    # Scheduler is optional and is populated during lifespan startup.
+    app.state.scheduler_service = None
+    app.state.scheduler_discovery = None
 
     app.state.global_guards = global_guards
     app.state.global_exception_filters = global_exception_filters
