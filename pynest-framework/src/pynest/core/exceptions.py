@@ -26,3 +26,11 @@ class ModuleVisibilityException(Exception):
 
 class RouteConflictException(Exception):
     pass
+
+
+class WebSocketRateLimitExceeded(Exception):
+    def __init__(self, retry_after: int):
+        self.retry_after = retry_after
+        super().__init__(
+            "Too many requests. Please try again later."
+        )

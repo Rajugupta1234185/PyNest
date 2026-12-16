@@ -7,7 +7,10 @@ from typing import get_type_hints
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from pynest.core.exceptions import ModuleDefinitionException
+from pynest.core.exceptions import (
+    ModuleDefinitionException,
+    WebSocketRateLimitExceeded,
+)
 from pynest.core.execution_context import ExecutionContext
 from pynest.core.exception_filter_consumer import ExceptionFilterConsumer
 from pynest.core.guard_consumer import GuardConsumer
@@ -15,7 +18,6 @@ from pynest.core.interceptor_consumer import InterceptorConsumer
 from pynest.core.pipe import PipeMetadata
 from pynest.core.pipe_consumer import PipeConsumer
 from pynest.core.resolution_context import ResolutionContext
-from pynest.core.pipe import PipeMetadata
 from pynest.core.websocket_rooms import (
     WebSocketGatewayBase,
     WebSocketRoomManager,
@@ -72,6 +74,54 @@ class WebSocketGatewayManager:
             )
 
         return tuple(result)
+
+    @staticmethod
+    def _get_message_guards(gateway_class, handler):
+        """
+        Return gateway-level per-message guards and handler guards.
+
+        Ordinary gateway guards remain connection-level guards.
+        Guards marked with __pynest_websocket_per_message__ execute
+        for every incoming message.
+        """
+        result = []
+
+        for guard in WebSocketGatewayManager._get_guards(
+            gateway_class
+        ):
+            if getattr(
+                guard,
+                "__pynest_websocket_per_message__",
+                False,
+            ):
+                result.append(guard)
+
+        result.extend(
+            WebSocketGatewayManager._get_guards(handler)
+        )
+
+        # Preserve order while preventing duplicate execution.
+        return tuple(dict.fromkeys(result))
+
+    @staticmethod
+    def _get_connection_guards(gateway_class):
+        """
+        Return gateway guards that should execute during handshake.
+
+        Per-message guards, such as RateLimitGuard, must not consume
+        their quota during the initial connection handshake.
+        """
+        return tuple(
+            guard
+            for guard in WebSocketGatewayManager._get_guards(
+                gateway_class
+            )
+            if not getattr(
+                guard,
+                "__pynest_websocket_per_message__",
+                False,
+            )
+        )
 
     @staticmethod
     def _get_pipes(target):
@@ -471,9 +521,9 @@ class WebSocketGatewayManager:
             room_connected = False
 
             try:
-                # Gateway-level guards execute before accepting
-                # the WebSocket connection.
-                connection_guards = self._get_guards(
+                # Only ordinary gateway guards execute during handshake.
+                # Per-message guards execute inside _receive_messages.
+                connection_guards = self._get_connection_guards(
                     gateway_class
                 )
 
@@ -665,7 +715,10 @@ class WebSocketGatewayManager:
             )
 
             try:
-                handler_guards = self._combine_guards(
+                # Gateway-level per-message guards and handler-level
+                # guards are both executed here.
+                handler_guards = self._get_message_guards(
+                    definition["class"],
                     handler_definition,
                 )
 
@@ -716,6 +769,18 @@ class WebSocketGatewayManager:
                     )
                 else:
                     result = await execute_handler()
+
+            except WebSocketRateLimitExceeded as exception:
+                await websocket.send_json(
+                    {
+                        "event": "error",
+                        "data": {
+                            "message": str(exception),
+                            "retry_after": exception.retry_after,
+                        },
+                    }
+                )
+                continue
 
             except Exception as exception:
                 logger.exception(

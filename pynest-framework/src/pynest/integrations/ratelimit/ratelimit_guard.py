@@ -1,3 +1,4 @@
+
 import inspect
 import math
 import time
@@ -6,55 +7,107 @@ from fastapi import HTTPException
 
 from pynest.core.guards import CanActivate
 
+from .ratelimit_service import RateLimitService
+
 
 class RateLimitGuard(CanActivate):
-    def __init__(self, service):
+    """
+    Enforces rate limits for HTTP requests and WebSocket messages.
+
+    HTTP:
+        Raises HTTP 429 when the client exceeds a configured policy.
+
+    WebSocket:
+        Returns False when the client exceeds a configured policy.
+        The WebSocket gateway handles the denied message.
+
+    Gateway-level rate limits execute for every incoming message.
+    """
+
+    # Required by WebSocketGatewayManager:
+    # gateway-level rate limits must execute for every message,
+    # not only during the initial connection handshake.
+    __pynest_websocket_per_message__ = True
+
+    def __init__(self, service: RateLimitService):
         self.service = service
 
     @staticmethod
     def _metadata(target):
+        if target is None:
+            return {}
+
         return getattr(target, "__pynest_metadata__", {}) or {}
 
-    async def can_activate(self, context) -> bool:
-        handler = context.get_handler()
-        controller = context.get_class()
+    @staticmethod
+    def _get_transport_context(context):
+        """
+        Resolve the current HTTP or WebSocket execution context.
+        """
 
-        handler_metadata = self._metadata(handler)
-        controller_metadata = self._metadata(controller)
+        if hasattr(context, "switch_to_http"):
+            http_host = context.switch_to_http()
 
-        # A handler can explicitly override controller-level skip metadata.
-        if handler_metadata.get(
-            "ratelimit_skip",
-            controller_metadata.get("ratelimit_skip", False),
-        ):
-            return True
+            if http_host is not None:
+                request = http_host.get_request()
 
-        request = context.switch_to_http().get_request()
+                if request is not None:
+                    return "http", request
 
-        if request is None:
-            raise RuntimeError(
-                "RateLimitGuard requires an HTTP request context."
-            )
+        if hasattr(context, "switch_to_websocket"):
+            websocket_host = context.switch_to_websocket()
 
-        options = self.service.options
+            if websocket_host is not None:
+                websocket = websocket_host.get_client()
 
-        client_key = None
+                if websocket is not None:
+                    return "websocket", websocket
+
+        raise RuntimeError(
+            "RateLimitGuard requires an HTTP or WebSocket execution context."
+        )
+
+    @staticmethod
+    async def _resolve_client_key(options, source):
+        """
+        Resolve the client identifier.
+
+        Custom key functions receive the original HTTP Request or
+        WebSocket object.
+        """
 
         if options.key_func is not None:
-            client_key = options.key_func(request)
+            client_key = options.key_func(source)
 
             if inspect.isawaitable(client_key):
                 client_key = await client_key
+
         else:
-            client = getattr(request, "client", None)
+            client = getattr(source, "client", None)
             client_key = getattr(client, "host", None) or "unknown"
 
-        if not isinstance(client_key, str) or not client_key:
+        if not isinstance(client_key, str) or not client_key.strip():
             raise ValueError(
                 "Rate-limit key function must return a non-empty string."
             )
 
-        # The module-level policy is always present.
+        return client_key
+
+    @staticmethod
+    def _resolve_policies(
+        options,
+        controller_metadata,
+        handler_metadata,
+    ):
+        """
+        Combine default, controller-level and handler-level policies.
+
+        Policy precedence:
+            Handler > Controller > Default
+
+        Policies with different names remain independent.
+        """
+
         policies_by_name = {
             "default": {
                 "name": "default",
@@ -64,19 +117,85 @@ class RateLimitGuard(CanActivate):
             }
         }
 
-        # Controller policies augment or override module defaults.
         for policy in controller_metadata.get(
-            "ratelimit_policies", ()
+            "ratelimit_policies",
+            (),
         ):
             policies_by_name[policy["name"]] = policy
 
-        # Handler policies augment or override controller policies.
         for policy in handler_metadata.get(
-            "ratelimit_policies", ()
+            "ratelimit_policies",
+            (),
         ):
             policies_by_name[policy["name"]] = policy
 
-        policies = list(policies_by_name.values())
+        return list(policies_by_name.values())
+
+    @staticmethod
+    def _raise_http_rate_limit_error(rejected):
+        """
+        Raise HTTP 429 with rate-limit response headers.
+        """
+
+        retry_after = max(
+            1,
+            math.ceil(
+                max(result.retry_after for result in rejected)
+            ),
+        )
+
+        limiting_result = min(
+            rejected,
+            key=lambda result: (
+                result.remaining,
+                -result.retry_after,
+            ),
+        )
+
+        headers = {
+            "Retry-After": str(retry_after),
+            "X-RateLimit-Limit": str(limiting_result.limit),
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": str(
+                int(time.time() + retry_after)
+            ),
+        }
+
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please try again later.",
+            headers=headers,
+        )
+
+    async def can_activate(self, context) -> bool:
+        handler = context.get_handler()
+        controller = context.get_class()
+
+        handler_metadata = self._metadata(handler)
+        controller_metadata = self._metadata(controller)
+
+        # Handler-level SkipThrottle takes precedence.
+        # A skipped handler does not consume gateway-level policies.
+        if handler_metadata.get(
+            "ratelimit_skip",
+            controller_metadata.get("ratelimit_skip", False),
+        ):
+            return True
+
+        transport, source = self._get_transport_context(context)
+
+        options = self.service.options
+
+        client_key = await self._resolve_client_key(
+            options,
+            source,
+        )
+
+        policies = self._resolve_policies(
+            options=options,
+            controller_metadata=controller_metadata,
+            handler_metadata=handler_metadata,
+        )
 
         results = await self.service.consume_many(
             client_key,
@@ -89,36 +208,13 @@ class RateLimitGuard(CanActivate):
             if not result.allowed
         ]
 
-        if rejected:
-            retry_after = max(
-                1,
-                math.ceil(
-                    max(result.retry_after for result in rejected)
-                ),
-            )
+        if not rejected:
+            return True
 
-            # Report the most restrictive remaining quota.
-            limiting_result = min(
-                rejected,
-                key=lambda result: (
-                    result.remaining,
-                    -result.retry_after,
-                ),
-            )
+        if transport == "http":
+            self._raise_http_rate_limit_error(rejected)
 
-            headers = {
-                "Retry-After": str(retry_after),
-                "X-RateLimit-Limit": str(limiting_result.limit),
-                "X-RateLimit-Remaining": "0",
-                "X-RateLimit-Reset": str(
-                    int(time.time() + retry_after)
-                ),
-            }
-
-            raise HTTPException(
-                status_code=429,
-                detail="Too many requests. Please try again later.",
-                headers=headers,
-            )
-
-        return True
+        # GuardConsumer returns False to stop handler execution.
+        # WebSocketGatewayManager then sends the error event and
+        # continues receiving messages on the existing connection.
+        return False

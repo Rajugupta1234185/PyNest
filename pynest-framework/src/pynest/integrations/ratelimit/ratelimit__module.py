@@ -1,3 +1,4 @@
+
 from pynest.decorators.module import DynamicModule, Module, Provider
 from pynest.integrations.redis import get_redis_client_token
 
@@ -11,6 +12,7 @@ from .redis_rate_limit_store import RedisRateLimitStore
 
 @Module()
 class RateLimitModule:
+
     @classmethod
     def for_root(
         cls,
@@ -25,6 +27,7 @@ class RateLimitModule:
         imports=(),
         is_global: bool = False,
     ) -> DynamicModule:
+
         options = RateLimitOptions(
             limit=limit,
             ttl=ttl,
@@ -44,10 +47,14 @@ class RateLimitModule:
         ]
 
         if options.storage == "memory":
+
+            def create_memory_store():
+                return MemoryRateLimitStore()
+
             providers.append(
                 Provider(
                     provide=RateLimitStore,
-                    use_factory=MemoryRateLimitStore,
+                    use_factory=create_memory_store,
                 )
             )
 
