@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from fnmatch import fnmatchcase
 from typing import get_type_hints
-\
+
 from pynest.events import (
     EventDiscovery,
     EventEmitter,
@@ -67,6 +67,11 @@ from pynest.scheduler import (
     SchedulerDiscovery,
     SchedulerModule,
     SchedulerService,
+)
+
+from pynest.health import (
+    HealthModule,
+    HealthService,
 )
 
 
@@ -258,6 +263,29 @@ def create_fastapi_app(
     )
 
     # -----------------------------------------
+    # 6.3 Detect HealthModule
+    # -----------------------------------------
+
+    health_modules = [
+        module_class
+        for module_class in registered_modules
+        if inspect.isclass(module_class)
+        and issubclass(module_class, HealthModule)
+    ]
+
+    if len(health_modules) > 1:
+        raise ModuleDefinitionException(
+            "Only one HealthModule can be registered "
+            "in an application."
+        )
+
+    health_module_class = (
+        health_modules[0]
+        if health_modules
+        else None
+    )
+
+    # -----------------------------------------
     # 7. Discover module middleware
     # -----------------------------------------
 
@@ -296,6 +324,8 @@ def create_fastapi_app(
 
         event_emitter = None
         event_discovery = None
+
+        health_service = None
 
         try:
             # -----------------------------------------
@@ -368,6 +398,22 @@ def create_fastapi_app(
                 await container.initialize()
 
                 await scheduler_service.start()
+
+            # -----------------------------------------
+            # 8.5 Initialize Health Checks
+            # -----------------------------------------
+
+            if health_module_class is not None:
+
+                health_service = await module_registry.resolve_async(
+                    health_module_class,
+                    HealthService,
+                )
+
+                app.state.health_service = health_service
+
+                # Initialize providers created during resolution.
+                await container.initialize()
 
             yield
 
@@ -448,6 +494,9 @@ def create_fastapi_app(
     app.state.event_emitter = None
     app.state.event_discovery = None
 
+    # Health checks are optional and populated during startup.
+    app.state.health_service = None
+
     app.state.global_guards = global_guards
     app.state.global_exception_filters = global_exception_filters
     app.state.global_interceptors = global_interceptors
@@ -490,6 +539,51 @@ def create_fastapi_app(
         route
         for route, module_class in all_routes
     ])
+
+    # -----------------------------------------
+    # 12.1 Register Health Check Endpoint
+    # -----------------------------------------
+
+    if health_module_class is not None:
+
+        if any(
+            route.path == "/health"
+            and route.method.upper() == "GET"
+            for route, module_class in all_routes
+        ):
+            raise ModuleDefinitionException(
+                "GET /health is reserved when HealthModule is registered."
+            )
+
+        async def health_endpoint(request: Request):
+
+            health_service = request.app.state.health_service
+
+            if health_service is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Health service is not initialized.",
+                )
+
+            report = await health_service.check()
+
+            return JSONResponse(
+                status_code=200 if report.is_healthy else 503,
+                content=jsonable_encoder(report.to_dict()),
+            )
+
+        app.add_api_route(
+            path="/health",
+            endpoint=health_endpoint,
+            methods=["GET"],
+            name="pynest_health_check",
+            summary="Application health check",
+            description=(
+                "Returns the health status of registered "
+                "application health indicators."
+            ),
+            tags=["Health"],
+        )
 
     # -----------------------------------------
     # 13. Middleware route matching
