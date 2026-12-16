@@ -4,6 +4,12 @@ from contextlib import asynccontextmanager
 from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from fnmatch import fnmatchcase
 from typing import get_type_hints
+\
+from pynest.events import (
+    EventDiscovery,
+    EventEmitter,
+    EventEmitterModule,
+)
 
 from pynest.decorators.api import get_api_documentation
 
@@ -228,6 +234,29 @@ def create_fastapi_app(
         else None
     )
 
+        # -----------------------------------------
+    # 6.2 Detect EventEmitterModule
+    # -----------------------------------------
+
+    event_modules = [
+        module_class
+        for module_class in registered_modules
+        if inspect.isclass(module_class)
+        and issubclass(module_class, EventEmitterModule)
+    ]
+
+    if len(event_modules) > 1:
+        raise ModuleDefinitionException(
+            "Only one EventEmitterModule can be registered "
+            "in an application."
+        )
+
+    event_module_class = (
+        event_modules[0]
+        if event_modules
+        else None
+    )
+
     # -----------------------------------------
     # 7. Discover module middleware
     # -----------------------------------------
@@ -252,6 +281,7 @@ def create_fastapi_app(
             "Middleware",
         )
 
+   
     # -----------------------------------------
     # 8. Application lifecycle
     # -----------------------------------------
@@ -260,7 +290,12 @@ def create_fastapi_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         websocket_manager = websocket_manager_holder["manager"]
+
         scheduler_service = None
+        scheduler_discovery = None
+
+        event_emitter = None
+        event_discovery = None
 
         try:
             # -----------------------------------------
@@ -281,7 +316,32 @@ def create_fastapi_app(
             await container.initialize()
 
             # -----------------------------------------
-            # 8.3 Initialize scheduler
+            # 8.3 Initialize Event Emitter
+            # -----------------------------------------
+
+            if event_module_class is not None:
+
+                event_emitter = await module_registry.resolve_async(
+                    event_module_class,
+                    EventEmitter,
+                )
+
+                event_discovery = EventDiscovery(
+                    module_registry=module_registry,
+                    event_emitter=event_emitter,
+                )
+
+                app.state.event_emitter = event_emitter
+                app.state.event_discovery = event_discovery
+
+                # Discover decorated event handlers.
+                await event_discovery.discover()
+
+                # Initialize providers instantiated during discovery.
+                await container.initialize()
+
+            # -----------------------------------------
+            # 8.4 Initialize scheduler
             # -----------------------------------------
 
             if scheduler_module_class is not None:
@@ -302,20 +362,18 @@ def create_fastapi_app(
 
                 app.state.scheduler_discovery = scheduler_discovery
 
-                # Discover decorated methods on application providers.
                 await scheduler_discovery.discover()
 
                 # Initialize providers instantiated during discovery.
                 await container.initialize()
 
-                # Start scheduled jobs after provider initialization.
                 await scheduler_service.start()
 
             yield
 
         finally:
             # -----------------------------------------
-            # 8.4 Stop scheduler
+            # 8.5 Stop scheduler
             # -----------------------------------------
 
             try:
@@ -324,19 +382,29 @@ def create_fastapi_app(
 
             finally:
                 # -----------------------------------------
-                # 8.5 Shut down WebSocket gateways
+                # 8.6 Unregister event listeners
                 # -----------------------------------------
 
                 try:
-                    if websocket_manager is not None:
-                        await websocket_manager.shutdown()
+                    if event_discovery is not None:
+                        await event_discovery.close()
 
                 finally:
                     # -----------------------------------------
-                    # 8.6 Shut down application container
+                    # 8.7 Shut down WebSocket gateways
                     # -----------------------------------------
 
-                    await container.shutdown()
+                    try:
+                        if websocket_manager is not None:
+                            await websocket_manager.shutdown()
+
+                    finally:
+                        # -----------------------------------------
+                        # 8.8 Shut down application container
+                        # -----------------------------------------
+
+                        await container.shutdown()
+
 
     app = FastAPI(
         lifespan=lifespan,
@@ -376,6 +444,9 @@ def create_fastapi_app(
     # Scheduler is optional and is populated during lifespan startup.
     app.state.scheduler_service = None
     app.state.scheduler_discovery = None
+
+    app.state.event_emitter = None
+    app.state.event_discovery = None
 
     app.state.global_guards = global_guards
     app.state.global_exception_filters = global_exception_filters
