@@ -1,7 +1,7 @@
 from .memory_rate_limit_store import MemoryRateLimitStore
 from .ratelimit_decorators import SkipThrottle, Throttle
 from .ratelimit_guard import RateLimitGuard
-from .ratelimit__module import RateLimitModule
+from .ratelimit_module import RateLimitModule
 from .ratelimit_options import RateLimitOptions
 from .ratelimit_result import RateLimitResult
 from .ratelimit_service import RateLimitService

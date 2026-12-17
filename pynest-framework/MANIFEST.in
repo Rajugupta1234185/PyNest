@@ -1,0 +1,20 @@
+
+include README.md
+include LICENSE
+
+prune tests
+prune .pytest_cache
+prune .venv
+prune .venv-package-test
+prune .venv-package-audit
+prune uploads
+prune build
+prune dist
+prune dist-audit
+prune dist-audit-final
+
+global-exclude __pycache__
+global-exclude *.py[cod]
+global-exclude .env .env.*
+global-exclude *.pem *.key
+global-exclude .DS_Store Thumbs.db

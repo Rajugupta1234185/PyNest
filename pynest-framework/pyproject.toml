@@ -1,24 +1,57 @@
+
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pynest-framework"
 version = "0.1.0"
-description = "A modular Python backend framework powered by FastAPI"
+description = "A modular Python backend framework inspired by NestJS and powered by FastAPI."
 requires-python = ">=3.11"
+readme = { file = "README.md", content-type = "text/markdown" }
+license = "MIT"
+license-files = ["LICENSE"]
+
 dependencies = [
-    "fastapi>=0.115"
+    "fastapi>=0.115",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "httpx", "httpx2"]
-sqlalchemy = ["sqlalchemy>=2.0,<3.0"]
-postgresql = ["asyncpg>=0.30,<1.0"]
-mongodb = ["pymongo>=4.13,<5"]
-beanie = ["beanie>=2.0,<3.0"]
-redis = ["redis>=5.0,<8.0"]
-scheduler = ["croniter>=6.0,<7.0"]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "build>=1.2",
+    "twine>=5.0",
+]
+
+sqlalchemy = [
+    "sqlalchemy>=2.0,<3.0",
+]
+
+postgresql = [
+    "sqlalchemy>=2.0,<3.0",
+    "asyncpg>=0.30,<1.0",
+]
+
+mongodb = [
+    "pymongo>=4.13,<5",
+]
+
+beanie = [
+    "beanie>=2.0,<3.0",
+]
+
+redis = [
+    "redis>=5.0,<8.0",
+]
+
+scheduler = [
+    "croniter>=6.0,<7.0",
+]
+
+[project.scripts]
+pynest = "pynest.cli.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -26,3 +59,5 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
