@@ -7,14 +7,19 @@ from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 
 from pynest.cli.commands.generate import (
+    run_config_command,
     run_controller_command,
+    run_database_command,
     run_module_command,
     run_resource_command,
     run_service_command,
 )
-from pynest.cli.commands.new import run_new_command
+from pynest.cli.commands.new import (
+    PROJECT_TEMPLATES,
+    run_new_command,
+)
 
-CommandHandler = Callable[[str], int]
+CommandHandler = Callable[..., int]
 
 
 def get_version() -> str:
@@ -36,9 +41,12 @@ def create_parser() -> argparse.ArgumentParser:
         epilog=(
             "Examples:\n"
             "  pynest new my-api\n"
+            "  pynest new my-prototype --template simple\n"
             "  pynest generate controller users\n"
             "  pynest g service users\n"
-            "  pynest g resource users"
+            "  pynest g resource users\n"
+            "  pynest g config\n"
+            "  pynest g database"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -65,6 +73,12 @@ def create_parser() -> argparse.ArgumentParser:
         "name",
         help="Name of the new project.",
     )
+    new_parser.add_argument(
+        "--template",
+        choices=PROJECT_TEMPLATES,
+        default="modular",
+        help="Project template to generate (default: modular).",
+    )
 
     # Generate command.
     generate_parser = subparsers.add_parser(
@@ -86,18 +100,21 @@ def create_parser() -> argparse.ArgumentParser:
             ("co",),
             "Generate a controller.",
             "Generate an HTTP controller.",
+            True,
         ),
         (
             "service",
             ("s",),
             "Generate an injectable service.",
             "Generate an injectable service.",
+            True,
         ),
         (
             "module",
             ("mo",),
             "Generate a feature module.",
             "Generate a PyNest feature module.",
+            True,
         ),
         (
             "resource",
@@ -107,20 +124,36 @@ def create_parser() -> argparse.ArgumentParser:
                 "Generate a complete feature resource containing "
                 "a controller, service, and module."
             ),
+            True,
+        ),
+        (
+            "config",
+            ("cfg",),
+            "Generate and register ConfigModule setup.",
+            "Generate application environment configuration setup.",
+            False,
+        ),
+        (
+            "database",
+            ("db",),
+            "Generate and register a SQLAlchemy database module.",
+            "Generate SQLAlchemy database module and model base files.",
+            False,
         ),
     )
 
-    for name, aliases, help_text, description in generators:
+    for name, aliases, help_text, description, takes_name in generators:
         component_parser = generate_subparsers.add_parser(
             name,
             aliases=list(aliases),
             help=help_text,
             description=description,
         )
-        component_parser.add_argument(
-            "name",
-            help=f"Name of the {name}.",
-        )
+        if takes_name:
+            component_parser.add_argument(
+                "name",
+                help=f"Name of the {name}.",
+            )
 
     return parser
 
@@ -137,13 +170,17 @@ def _get_command_handlers() -> dict[str, CommandHandler]:
         "resource": run_resource_command,
         "res": run_resource_command,
         "r": run_resource_command,
+        "config": run_config_command,
+        "cfg": run_config_command,
+        "database": run_database_command,
+        "db": run_database_command,
     }
 
 
 def _dispatch_command(args: argparse.Namespace) -> int:
     """Dispatch parsed CLI arguments to their command handlers."""
     if args.command == "new":
-        return run_new_command(args.name)
+        return run_new_command(args.name, template=args.template)
 
     if args.command in ("generate", "g"):
         handler = _get_command_handlers().get(args.generator)
@@ -155,7 +192,7 @@ def _dispatch_command(args: argparse.Namespace) -> int:
             )
             return 2
 
-        return handler(args.name)
+        return handler(getattr(args, "name", None))
 
     print(
         f"Error: Unknown command '{args.command}'.",

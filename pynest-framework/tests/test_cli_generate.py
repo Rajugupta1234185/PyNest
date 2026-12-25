@@ -21,7 +21,7 @@ from pynest.cli.main import main
 
 def create_test_project(tmp_path):
     """Create a temporary PyNest project."""
-    return create_project("my-api", directory=tmp_path)
+    return create_project("my-api", directory=tmp_path, template="simple")
 
 
 def get_feature_dir(project, name="users"):

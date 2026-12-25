@@ -251,3 +251,72 @@ def test_session_factory_token_is_unique_per_connection():
     )
 
     assert default_token != analytics_token
+
+
+def test_feature_modules_share_reexported_sqlalchemy_session_factory():
+    from pynest import Module, Provider
+
+    session_token = get_sqlalchemy_session_factory_token()
+    sqlalchemy_module = SQLAlchemyModule.for_root(
+        url="sqlite:///:memory:",
+        engine_options={"connect_args": {"check_same_thread": False}},
+    )
+
+    @Module(imports=(sqlalchemy_module,), exports=(session_token,))
+    class DatabaseModule:
+        pass
+
+    class FirstRepository:
+        def __init__(self, sessions):
+            self.sessions = sessions
+
+    class SecondRepository:
+        def __init__(self, sessions):
+            self.sessions = sessions
+
+    @Module(
+        imports=(DatabaseModule,),
+        providers=(Provider(
+            provide=FirstRepository,
+            use_factory=lambda sessions: FirstRepository(sessions),
+            inject=(session_token,),
+        ),),
+        exports=(FirstRepository,),
+    )
+    class FirstFeature:
+        pass
+
+    @Module(
+        imports=(DatabaseModule,),
+        providers=(Provider(
+            provide=SecondRepository,
+            use_factory=lambda sessions: SecondRepository(sessions),
+            inject=(session_token,),
+        ),),
+        exports=(SecondRepository,),
+    )
+    class SecondFeature:
+        pass
+
+    @Module(imports=(FirstFeature, SecondFeature))
+    class AppModule:
+        pass
+
+    registry = create_registry(AppModule)
+    first = registry.resolve(FirstFeature, FirstRepository)
+    second = registry.resolve(SecondFeature, SecondRepository)
+    first_factory = first.sessions
+    second_factory = second.sessions
+
+    assert first_factory is second_factory
+    assert len([
+        module for module in registry.modules
+        if getattr(module, "__pynest_dynamic_module__", False)
+        and module.__name__.startswith("SQLAlchemyModule")
+    ]) == 1
+
+    with first_factory() as first_session, second_factory() as second_session:
+        assert first_session is not second_session
+        assert first_session.get_bind() is second_session.get_bind()
+        assert first_session.execute(text("SELECT 1")).scalar_one() == 1
+        assert second_session.execute(text("SELECT 2")).scalar_one() == 2

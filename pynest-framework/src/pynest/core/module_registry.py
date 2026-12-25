@@ -516,7 +516,11 @@ class ModuleRegistry:
             )
 
             if token in imported_metadata.exports:
-                owners.append(imported_module)
+                owner = self._find_exported_provider_owner(
+                    imported_module, token
+                )
+                if owner is not None:
+                    owners.append(owner)
 
         if len(owners) > 1:
             raise ModuleVisibilityException(
@@ -542,6 +546,33 @@ class ModuleRegistry:
             f"Provider {token!r} is not accessible "
             f"from module {requesting_module.__name__}"
         )
+
+    def _find_exported_provider_owner(self, module_class, token, visited=None):
+        """Resolve a token re-exported through one or more imported modules."""
+        visited = set() if visited is None else visited
+        if module_class in visited:
+            return None
+        visited.add(module_class)
+        metadata = self._get_metadata(module_class)
+        local_tokens = {self._provider_token(p) for p in metadata.providers}
+        if token in local_tokens:
+            return module_class
+        if token not in metadata.exports:
+            return None
+        matches = []
+        for imported in metadata.imports:
+            imported_metadata = self._get_metadata(imported)
+            if token in imported_metadata.exports:
+                owner = self._find_exported_provider_owner(
+                    imported, token, visited.copy()
+                )
+                if owner is not None:
+                    matches.append(owner)
+        if len(matches) > 1:
+            raise ModuleVisibilityException(
+                f"Provider {token!r} is exported by multiple modules imported by {module_class.__name__}"
+            )
+        return matches[0] if matches else None
 
     # -----------------------------------------
     # Synchronous module-aware resolution

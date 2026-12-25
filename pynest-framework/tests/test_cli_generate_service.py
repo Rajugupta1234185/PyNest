@@ -14,7 +14,7 @@ from pynest.cli.main import main
 
 
 def create_test_project(tmp_path):
-    return create_project("my-api", directory=tmp_path)
+    return create_project("my-api", directory=tmp_path, template="simple")
 
 
 def test_create_service_generates_expected_file(tmp_path):

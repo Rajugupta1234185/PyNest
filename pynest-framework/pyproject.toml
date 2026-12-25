@@ -26,11 +26,11 @@ dev = [
 ]
 
 sqlalchemy = [
-    "sqlalchemy>=2.0,<3.0",
+    "sqlalchemy[asyncio]>=2.0,<3.0",
 ]
 
 postgresql = [
-    "sqlalchemy>=2.0,<3.0",
+    "sqlalchemy[asyncio]>=2.0,<3.0",
     "asyncpg>=0.30,<1.0",
 ]
 

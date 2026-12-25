@@ -91,6 +91,14 @@ def test_create_project_generates_expected_files(tmp_path):
         "src/my_api/__init__.py",
         "src/my_api/app_module.py",
         "src/my_api/main.py",
+        "src/my_api/users/__init__.py",
+        "src/my_api/users/users_module.py",
+        "src/my_api/users/users_controller.py",
+        "src/my_api/users/users_service.py",
+        "src/my_api/products/__init__.py",
+        "src/my_api/products/products_module.py",
+        "src/my_api/products/products_controller.py",
+        "src/my_api/products/products_service.py",
         "tests/test_app.py",
     ]
 
@@ -120,6 +128,52 @@ def test_generated_controller_has_root_endpoint(tmp_path):
     assert "@Controller" in source
     assert '@Get("/")' in source
     assert "Welcome to PyNest!" in source
+
+
+def test_modular_template_separates_feature_responsibilities(tmp_path):
+    project = create_project("my-api", directory=tmp_path)
+
+    main_source = (project / "src/my_api/main.py").read_text(encoding="utf-8")
+    root_module = (project / "src/my_api/app_module.py").read_text(encoding="utf-8")
+    users_controller = (
+        project / "src/my_api/users/users_controller.py"
+    ).read_text(encoding="utf-8")
+    users_service = (
+        project / "src/my_api/users/users_service.py"
+    ).read_text(encoding="utf-8")
+    users_module = (
+        project / "src/my_api/users/users_module.py"
+    ).read_text(encoding="utf-8")
+
+    assert "Controller" not in main_source
+    assert "imports=(UsersModule, ProductsModule)" in root_module
+    assert "self.users_service.find_all()" in users_controller
+    assert "async def create" in users_service
+    assert "providers=(UsersService,)" in users_module
+    assert "controllers=(UsersController,)" in users_module
+
+
+def test_simple_template_generates_single_file_application(tmp_path):
+    project = create_project(
+        "my-api",
+        directory=tmp_path,
+        template="simple",
+    )
+
+    main_source = (project / "src/my_api/main.py").read_text(encoding="utf-8")
+
+    assert '@Controller("/")' in main_source
+    assert "@Module(controllers=(AppController,))" in main_source
+    assert "create_fastapi_app(" in main_source
+    assert not (project / "src/my_api/app_module.py").exists()
+    assert not (project / "src/my_api/users").exists()
+
+
+def test_create_project_rejects_unknown_template(tmp_path):
+    with pytest.raises(ValueError, match="Unknown project template"):
+        create_project("my-api", directory=tmp_path, template="unknown")
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_existing_project_is_not_overwritten(tmp_path):
@@ -156,6 +210,17 @@ def test_cli_new_command_creates_project(tmp_path, monkeypatch):
 
     assert result == 0
     assert (tmp_path / "my-api").is_dir()
+    assert (tmp_path / "my-api/src/my_api/users/users_module.py").is_file()
+
+
+def test_cli_new_command_accepts_simple_template(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    result = main(["new", "my-api", "--template", "simple"])
+
+    assert result == 0
+    assert (tmp_path / "my-api/src/my_api/main.py").is_file()
+    assert not (tmp_path / "my-api/src/my_api/app_module.py").exists()
 
 
 def test_cli_new_command_rejects_existing_project(
@@ -253,6 +318,14 @@ def test_generated_project_contains_all_expected_files(tmp_path):
         "src/my_api/__init__.py",
         "src/my_api/app_module.py",
         "src/my_api/main.py",
+        "src/my_api/users/__init__.py",
+        "src/my_api/users/users_module.py",
+        "src/my_api/users/users_controller.py",
+        "src/my_api/users/users_service.py",
+        "src/my_api/products/__init__.py",
+        "src/my_api/products/products_module.py",
+        "src/my_api/products/products_controller.py",
+        "src/my_api/products/products_service.py",
         "tests/test_app.py",
     ]
 
@@ -267,6 +340,12 @@ def test_generated_project_python_files_have_valid_syntax(tmp_path):
         project / "src" / "my_api" / "__init__.py",
         project / "src" / "my_api" / "app_module.py",
         project / "src" / "my_api" / "main.py",
+        project / "src" / "my_api" / "users" / "users_module.py",
+        project / "src" / "my_api" / "users" / "users_controller.py",
+        project / "src" / "my_api" / "users" / "users_service.py",
+        project / "src" / "my_api" / "products" / "products_module.py",
+        project / "src" / "my_api" / "products" / "products_controller.py",
+        project / "src" / "my_api" / "products" / "products_service.py",
         project / "tests" / "test_app.py",
     ]
 

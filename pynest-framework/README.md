@@ -69,6 +69,156 @@ Your application will be available at:
 http://127.0.0.1:8000
 ```
 
+## Request Validation with Pydantic
+
+PyNest pipes can validate and transform controller parameters. A common setup
+uses Pydantic models as request DTOs and a pipe to call
+`model_validate()` on values whose parameter annotation is a Pydantic model.
+The pipe can be registered globally, on a controller, or on one route.
+
+Define a DTO:
+
+```python
+# users/dto.py
+from pydantic import BaseModel, EmailStr, Field
+
+
+class CreateUserDto(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+```
+
+Create a reusable validation pipe. It leaves parameters without a Pydantic
+model annotation unchanged and returns a validated DTO for matching
+parameters. Invalid input becomes an HTTP 422 response.
+
+```python
+# common/validation_pipe.py
+from fastapi import HTTPException
+from pydantic import BaseModel, ValidationError
+
+from pynest import Pipe, PipeMetadata
+
+
+class ValidationPipe(Pipe):
+    async def transform(self, value, metadata: PipeMetadata):
+        model = metadata.annotation
+
+        if not isinstance(model, type) or not issubclass(model, BaseModel):
+            return value
+
+        try:
+            return model.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=exc.errors(include_url=False),
+            ) from exc
+```
+
+Use the DTO as the controller parameter type:
+
+```python
+# users/users_controller.py
+from pynest import Controller, Post
+
+from users.dto import CreateUserDto
+
+
+@Controller("/users")
+class UsersController:
+    @Post("/")
+    async def create(self, payload: CreateUserDto):
+        # payload is a validated CreateUserDto
+        return payload.model_dump()
+```
+
+### Register Validation Globally
+
+Pass the pipe class in the `pipes` argument when creating the app. Global
+pipes run for every bound controller parameter; the annotation check in
+`ValidationPipe` limits validation to Pydantic DTO parameters.
+
+```python
+from pynest import Container, create_fastapi_app
+
+from common.validation_pipe import ValidationPipe
+from users.users_module import UsersModule
+
+
+app = create_fastapi_app(
+    container=Container(),
+    modules=[UsersModule],
+    pipes=[ValidationPipe],
+)
+```
+
+### Apply Validation to a Controller or Route
+
+Use `UsePipes` to apply a pipe to one controller or handler. These examples
+use the same DTO-aware `ValidationPipe`, so only parameters annotated with a
+Pydantic model are validated.
+
+```python
+from pynest import Controller, Post, UsePipes
+
+from common.validation_pipe import ValidationPipe
+from users.dto import CreateUserDto
+
+
+@Controller("/users")
+@UsePipes(ValidationPipe)  # all handlers on this controller
+class UsersController:
+    @Post("/")
+    async def create(self, payload: CreateUserDto):
+        return payload.model_dump()
+```
+
+For a single handler, put `@UsePipes` on that handler:
+
+```python
+@Controller("/users")
+class UsersController:
+    @Post("/")
+    @UsePipes(ValidationPipe)
+    async def create(self, payload: CreateUserDto):
+        return payload.model_dump()
+```
+
+### Validate Only a Particular DTO
+
+If validation should run only for one DTO type, make a targeted pipe. Here,
+`CreateUserValidationPipe` ignores other parameter annotations and validates
+only `CreateUserDto`. Apply it globally, at controller level, or at route
+level using the same registration patterns above.
+
+```python
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from pynest import Pipe, PipeMetadata
+from users.dto import CreateUserDto
+
+
+class CreateUserValidationPipe(Pipe):
+    async def transform(self, value, metadata: PipeMetadata):
+        if metadata.annotation is not CreateUserDto:
+            return value
+
+        try:
+            return CreateUserDto.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=exc.errors(include_url=False),
+            ) from exc
+```
+
+Pass pipe **classes** (not instances) to `pipes` or `UsePipes`. PyNest runs
+global pipes first, then controller pipes, then route pipes. If using
+`EmailStr`, install Pydantic's email validation dependency with
+`pip install email-validator`.
+
 ## Generate Components
 
 Generate a controller:
@@ -88,6 +238,25 @@ Generate a module:
 ```bash
 pynest generate module users
 ```
+
+Generate a complete resource to create its controller, service, module, and
+register the feature module in `AppModule`:
+
+```bash
+pynest generate resource users
+```
+
+Generate common application configuration or SQLAlchemy setup:
+
+```bash
+pynest generate config
+pynest generate database
+```
+
+The config generator registers `ConfigModule` and creates a local `.env` from
+`.env.example` when needed. The database generator also creates the config
+setup if it is missing. Install SQLAlchemy support with
+`pip install "pynest-framework[sqlalchemy]"`.
 
 You can also use the shorthand command:
 
