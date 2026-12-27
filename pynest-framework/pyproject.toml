@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pynest-framework"
-version = "0.1.0"
+version = "0.1.1"
 description = "A modular Python backend framework inspired by NestJS and powered by FastAPI."
 requires-python = ">=3.11"
 readme = { file = "README.md", content-type = "text/markdown" }

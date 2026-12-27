@@ -20,7 +20,7 @@ from pynest.core.pipe_consumer import PipeConsumer
 from pynest.core.resolution_context import ResolutionContext
 from pynest.core.websocket_rooms import (
     WebSocketGatewayBase,
-    WebSocketRoomManager,
+    WebSocketManager,
 )
 from pynest.decorators.parameter_decorators import ParameterDecorator
 
@@ -30,13 +30,13 @@ logger = logging.getLogger("pynest.websocket")
 
 class WebSocketGatewayManager:
 
-    def __init__(self, app, module_registry):
+    def __init__(self, app, module_registry, websocket_manager=None):
         self.app = app
         self.module_registry = module_registry
 
         # One room manager per application.
         # All gateways belonging to this application share it.
-        self.room_manager = WebSocketRoomManager()
+        self.room_manager = websocket_manager or WebSocketManager()
 
         self.guard_consumer = GuardConsumer(module_registry)
         self.pipe_consumer = PipeConsumer(module_registry)
@@ -206,12 +206,38 @@ class WebSocketGatewayManager:
 
     def _discover_gateways(self):
         paths = set()
+        discovered = {}
 
         for module_class, metadata in self._module_entries():
             if metadata is None:
                 continue
 
-            for gateway_class in getattr(metadata, "gateways", ()):
+            registrations = [
+                (gateway_class, gateway_class, False)
+                for gateway_class in getattr(metadata, "gateways", ())
+            ]
+
+            for provider in getattr(metadata, "providers", ()):
+                try:
+                    provider_definition = self.module_registry._normalize_provider(
+                        provider
+                    )
+                except Exception:
+                    continue
+                gateway_class = provider_definition["use_class"]
+                if (
+                    inspect.isclass(gateway_class)
+                    and getattr(
+                        gateway_class,
+                        "__pynest_websocket_gateway__",
+                        None,
+                    ) is not None
+                ):
+                    registrations.append(
+                        (gateway_class, provider_definition["provide"], True)
+                    )
+
+            for gateway_class, token, is_provider in registrations:
                 gateway_metadata = getattr(
                     gateway_class,
                     "__pynest_websocket_gateway__",
@@ -223,6 +249,14 @@ class WebSocketGatewayManager:
                         f"{gateway_class.__name__} is registered as a "
                         "gateway but is missing @WebSocketGateway."
                     )
+
+                previous = discovered.get(gateway_class)
+                if previous is not None:
+                    if is_provider:
+                        previous["provider"] = True
+                        previous["token"] = token
+                        previous["module"] = module_class
+                    continue
 
                 path = gateway_metadata.path
 
@@ -262,14 +296,16 @@ class WebSocketGatewayManager:
 
                     handlers[event] = method.__name__
 
-                self._definitions.append(
-                    {
-                        "module": module_class,
-                        "class": gateway_class,
-                        "path": path,
-                        "handlers": handlers,
-                    }
-                )
+                definition = {
+                    "module": module_class,
+                    "class": gateway_class,
+                    "token": token,
+                    "provider": is_provider,
+                    "path": path,
+                    "handlers": handlers,
+                }
+                self._definitions.append(definition)
+                discovered[gateway_class] = definition
 
     @staticmethod
     def _validate_handler(gateway_class, method, event):
@@ -374,28 +410,37 @@ class WebSocketGatewayManager:
                 gateway_class = definition["class"]
                 module_class = definition["module"]
 
-                gateway = await self.module_registry.instantiate_async(
-                    module_class,
-                    gateway_class,
-                    context=self._application_context,
-                )
+                if definition["provider"]:
+                    gateway = await self.module_registry.resolve_async(
+                        module_class,
+                        definition["token"],
+                    )
+                else:
+                    gateway = await self.module_registry.instantiate_async(
+                        module_class,
+                        gateway_class,
+                        context=self._application_context,
+                    )
 
-                self._application_context.set(
-                    gateway_class,
-                    gateway,
-                )
+                    self._application_context.set(gateway_class, gateway)
 
                 self._instances[gateway_class] = gateway
 
                 # Bind the shared application-level room manager
                 # before executing the gateway initialization hook.
                 if isinstance(gateway, WebSocketGatewayBase):
-                    gateway._bind_room_manager(self.room_manager)
+                    gateway._bind_room_manager(
+                        self.room_manager,
+                        namespace=definition["path"],
+                    )
 
-                on_init = getattr(
-                    gateway,
-                    "on_init",
-                    None,
+                # Provider gateways are initialized by the application
+                # container after this manager binds its room APIs. Legacy
+                # gateways retain the manager-owned lifecycle behavior.
+                on_init = (
+                    None
+                    if definition["provider"]
+                    else getattr(gateway, "on_init", None)
                 )
 
                 if callable(on_init):
@@ -405,7 +450,7 @@ class WebSocketGatewayManager:
                         await result
 
                 self._initialized_gateways.append(
-                    (gateway_class, gateway)
+                    (gateway_class, gateway, definition["provider"])
                 )
 
             self._initialized = True
@@ -415,9 +460,11 @@ class WebSocketGatewayManager:
                 "WebSocket gateway initialization failed."
             )
 
-            for gateway_class, gateway in reversed(
+            for gateway_class, gateway, managed_by_container in reversed(
                 self._initialized_gateways
             ):
+                if managed_by_container:
+                    continue
                 try:
                     on_destroy = getattr(
                         gateway,
@@ -453,10 +500,12 @@ class WebSocketGatewayManager:
         first_error = None
 
         try:
-            for gateway_class, gateway in reversed(
+            for gateway_class, gateway, managed_by_container in reversed(
                 self._initialized_gateways
             ):
                 try:
+                    if managed_by_container:
+                        continue
                     on_destroy = getattr(
                         gateway,
                         "on_destroy",
@@ -555,7 +604,11 @@ class WebSocketGatewayManager:
 
                 # Register this client with the application-level
                 # room manager immediately after accepting it.
-                await self.room_manager.connect(websocket)
+                await self.room_manager.register_connection(
+                    websocket,
+                    gateway=gateway_class,
+                    namespace=definition["path"],
+                )
                 room_connected = True
 
                 try:

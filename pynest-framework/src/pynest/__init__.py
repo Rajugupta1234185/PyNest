@@ -27,7 +27,13 @@ from pynest.core.route_explorer import RouteExplorer
 from pynest.core.pipe import Pipe, PipeMetadata
 from pynest.core.middleware import Middleware
 from pynest.core.middleware_consumer import MiddlewareConsumer
-from pynest.core.websocket_rooms import WebSocketGatewayBase
+from pynest.core.websocket_rooms import (
+    WebSocketGatewayBase,
+    WebSocketManager,
+    WebSocketRoomManager,
+    WebSocketConnection,
+)
+from pynest.core.websocket_module import WebSocketModule
 
 # Module definitions
 from pynest.decorators.module import DynamicModule, ModuleMetadata
@@ -330,6 +336,10 @@ __all__ = [
     "WebSocketGateway",
     "SubscribeMessage",
     "WebSocketGatewayBase",
+    "WebSocketManager",
+    "WebSocketRoomManager",
+    "WebSocketConnection",
+    "WebSocketModule",
 
     # Logging
     "LoggerModule",

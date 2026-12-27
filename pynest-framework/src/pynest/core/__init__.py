@@ -16,6 +16,8 @@ from .exceptions import (
 )
 from .guards import CanActivate
 from .roles_guard import RolesGuard
+from .websocket_rooms import WebSocketManager, WebSocketRoomManager, WebSocketGatewayBase
+from .websocket_module import WebSocketModule
 
 __all__ = [
     "Container",
@@ -34,4 +36,8 @@ __all__ = [
     "WebSocketRateLimitExceeded",
     "CanActivate",
     "RolesGuard",
+    "WebSocketManager",
+    "WebSocketRoomManager",
+    "WebSocketGatewayBase",
+    "WebSocketModule",
 ]

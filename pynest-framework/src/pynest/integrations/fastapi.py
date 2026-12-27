@@ -58,6 +58,7 @@ from pynest.core.parameter_resolver import ParameterResolver
 from pynest.core.exceptions import ModuleDefinitionException
 from pynest.core.sse import encode_sse_stream
 from pynest.core.websocket import WebSocketGatewayManager
+from pynest.core.websocket_rooms import WebSocketManager
 
 from pynest.integrations.file_validation import (
     validate_uploaded_parameter,
@@ -215,6 +216,29 @@ def create_fastapi_app(
             module_registry.register(module_class)
 
     registered_modules = module_registry.modules
+
+    websocket_manager_modules = []
+    for module_class in registered_modules:
+        metadata = module_registry._get_metadata(module_class)
+        if any(
+            module_registry._provider_token(provider) is WebSocketManager
+            for provider in metadata.providers
+        ):
+            websocket_manager_modules.append(module_class)
+
+    if len(websocket_manager_modules) > 1:
+        raise ModuleDefinitionException(
+            "WebSocketManager must have one application-level provider."
+        )
+
+    shared_websocket_manager = (
+        module_registry.resolve(
+            websocket_manager_modules[0],
+            WebSocketManager,
+        )
+        if websocket_manager_modules
+        else None
+    )
 
     # -----------------------------------------
     # 6.1 Detect SchedulerModule
@@ -464,6 +488,7 @@ def create_fastapi_app(
     websocket_manager = WebSocketGatewayManager(
         app=app,
         module_registry=module_registry,
+        websocket_manager=shared_websocket_manager,
     )
 
     websocket_manager.register_routes()
