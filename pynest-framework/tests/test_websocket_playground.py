@@ -109,6 +109,8 @@ def test_enabled_playground_serves_page_metadata_and_static_assets():
     assert "JSON.stringify(frame)" in script.text
     assert stylesheet.status_code == 200
     assert "@media (max-width: 760px)" in stylesheet.text
+    assert "grid-column: 1;" in stylesheet.text
+    assert "grid-column: 2;" in stylesheet.text
 
 
 def test_custom_path_and_multiple_gateways_are_discovered():
