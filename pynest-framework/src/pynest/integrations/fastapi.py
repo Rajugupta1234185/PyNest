@@ -59,6 +59,8 @@ from pynest.core.exceptions import ModuleDefinitionException
 from pynest.core.sse import encode_sse_stream
 from pynest.core.websocket import WebSocketGatewayManager
 from pynest.core.websocket_rooms import WebSocketManager
+from pynest.websocket_playground.module import WebSocketPlaygroundOptions
+from pynest.websocket_playground.routes import register_websocket_playground
 
 from pynest.integrations.file_validation import (
     validate_uploaded_parameter,
@@ -74,6 +76,32 @@ from pynest.health import (
     HealthModule,
     HealthService,
 )
+
+
+def _get_websocket_playground_options(module_registry):
+    configured_modules = []
+
+    for module_class in module_registry.modules:
+        metadata = module_registry._get_metadata(module_class)
+        if any(
+            module_registry._normalize_provider(provider)["provide"]
+            is WebSocketPlaygroundOptions
+            for provider in metadata.providers
+        ):
+            configured_modules.append(module_class)
+
+    if len(configured_modules) > 1:
+        raise ModuleDefinitionException(
+            "WebSocketModule.for_root() can be configured only once."
+        )
+
+    if not configured_modules:
+        return None
+
+    return module_registry.resolve(
+        configured_modules[0],
+        WebSocketPlaygroundOptions,
+    )
 
 
 def create_fastapi_app(
@@ -493,6 +521,16 @@ def create_fastapi_app(
 
     websocket_manager.register_routes()
 
+    playground_options = _get_websocket_playground_options(
+        module_registry
+    )
+    if playground_options is not None and playground_options.enabled:
+        register_websocket_playground(
+            app,
+            gateway_manager=websocket_manager,
+            path=playground_options.path,
+        )
+
     websocket_manager_holder["manager"] = websocket_manager
 
     # -----------------------------------------
@@ -511,6 +549,7 @@ def create_fastapi_app(
     app.state.parameter_resolver = parameter_resolver
 
     app.state.websocket_gateway_manager = websocket_manager
+    app.state.websocket_playground_options = playground_options
 
     # Scheduler is optional and is populated during lifespan startup.
     app.state.scheduler_service = None

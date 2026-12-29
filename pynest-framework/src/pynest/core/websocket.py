@@ -54,6 +54,13 @@ class WebSocketGatewayManager:
         self._application_context = None
 
         self._discover_gateways()
+        self._playground_gateway_metadata = tuple(
+            {
+                "path": definition["path"],
+                "events": tuple(sorted(definition["handlers"])),
+            }
+            for definition in self._definitions
+        )
 
     # --------------------------------------------------
     # Metadata helpers
@@ -306,6 +313,21 @@ class WebSocketGatewayManager:
                 }
                 self._definitions.append(definition)
                 discovered[gateway_class] = definition
+
+    @property
+    def gateway_paths(self) -> tuple[str, ...]:
+        """Registered gateway paths in their discovery order."""
+        return tuple(definition["path"] for definition in self._definitions)
+
+    @property
+    def playground_metadata(self) -> dict:
+        """Return a safe copy of cached gateway paths and event names."""
+        return {
+            "gateways": [
+                {"path": item["path"], "events": list(item["events"])}
+                for item in self._playground_gateway_metadata
+            ]
+        }
 
     @staticmethod
     def _validate_handler(gateway_class, method, event):

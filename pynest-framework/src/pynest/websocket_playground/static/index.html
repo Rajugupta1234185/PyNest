@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>PyNest WebSocket Playground</title>
+    <link rel="stylesheet" href="assets/style.css" />
+    <script src="assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="PyNest WebSocket Playground home">
+        <span class="brand-mark">P</span>
+        <span>PyNest <b>WebSocket Playground</b></span>
+      </a>
+      <span class="local-badge"><span></span> Browser client · direct connection</span>
+    </header>
+
+    <main id="top" class="layout">
+      <section class="workspace">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">REAL TIME · GATEWAY TESTING</p>
+            <h1>WebSocket Playground</h1>
+            <p class="subheading">Connect to a registered PyNest gateway, inspect frames, and send event payloads.</p>
+          </div>
+          <div id="connection-status" class="status status-idle"><span></span><strong>Disconnected</strong></div>
+        </div>
+
+        <section class="panel connection-panel" aria-labelledby="connection-title">
+          <div class="panel-heading">
+            <div><p class="eyebrow">01 / CONNECTION</p><h2 id="connection-title">Gateway connection</h2></div>
+            <button id="refresh-gateways" class="button button-quiet" type="button" title="Reload gateway metadata">↻ Refresh</button>
+          </div>
+          <div class="connection-grid">
+            <label class="field gateway-field">Gateway
+              <select id="gateway-select"><option value="">Loading gateways…</option></select>
+            </label>
+            <label class="field url-field">WebSocket URL
+              <input id="websocket-url" type="url" spellcheck="false" autocomplete="off" />
+            </label>
+          </div>
+          <details class="auth-details">
+            <summary>Query parameters &amp; authentication</summary>
+            <div class="auth-grid">
+              <label class="field auth-mode-field">Browser authentication
+                <select id="auth-mode">
+                  <option value="none">No extra authentication</option>
+                  <option value="query">Token in query parameter</option>
+                  <option value="subprotocol">WebSocket subprotocol</option>
+                  <option value="cookie">Existing browser cookie</option>
+                </select>
+              </label>
+              <label class="field query-field">Additional query parameters <span class="field-hint">JSON object</span>
+                <textarea id="query-params" rows="2" spellcheck="false" placeholder='{"room":"general"}'></textarea>
+              </label>
+              <label class="field token-key-field auth-dependent">Token parameter name
+                <input id="token-key" value="token" autocomplete="off" />
+              </label>
+              <label class="field token-value-field auth-dependent">Token value
+                <input id="token-value" type="password" autocomplete="new-password" placeholder="Paste a short-lived token" />
+              </label>
+              <label class="field protocols-field auth-dependent">Subprotocols <span class="field-hint">Comma-separated, in preference order</span>
+                <input id="subprotocols" type="password" autocomplete="off" placeholder="e.g. bearer, eyJ…" />
+              </label>
+              <p class="auth-note">Browsers cannot set custom handshake headers. Cookies allowed by the browser’s same-site rules are sent automatically. Query tokens can appear in logs; use short-lived tokens and prefer a secure cookie or a server-validated subprotocol when your application supports it.</p>
+            </div>
+          </details>
+          <div class="connection-actions">
+            <label class="toggle"><input id="auto-reconnect" type="checkbox" /> Reconnect after a drop</label>
+            <div class="button-row">
+              <button id="disconnect-button" class="button button-secondary" type="button" disabled>Disconnect</button>
+              <button id="connect-button" class="button button-primary" type="button">Connect</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="lower-grid">
+          <section class="panel events-panel" aria-labelledby="events-title">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">02 / EVENT EXPLORER</p><h2 id="events-title">Subscribed events</h2></div>
+              <span id="gateway-count" class="count-pill">0 gateways</span>
+            </div>
+            <p class="section-copy">Discovered from registered <code>@SubscribeMessage</code> handlers.</p>
+            <div id="event-list" class="event-list"><p class="empty-state">Loading gateway metadata…</p></div>
+          </section>
+
+          <section class="panel composer-panel" aria-labelledby="composer-title">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">03 / MESSAGE COMPOSER</p><h2 id="composer-title">Send an event</h2></div>
+            </div>
+            <label class="field">Event
+              <select id="event-select" disabled><option value="">Select a gateway first</option></select>
+            </label>
+            <label class="field payload-field">Payload <span class="field-hint">Sent as the envelope’s <code>data</code> value</span>
+              <textarea id="payload-editor" rows="9" spellcheck="false">{
+  "message": "Hello from the PyNest playground"
+}</textarea>
+            </label>
+            <p id="json-feedback" class="feedback" aria-live="polite">Enter a JSON value to send.</p>
+            <button id="send-button" class="button button-primary send-button" type="button" disabled>Send message <span>↗</span></button>
+          </section>
+        </div>
+
+        <section class="panel console-panel" aria-labelledby="console-title">
+          <div class="panel-heading compact-heading">
+            <div><p class="eyebrow">04 / EVENT CONSOLE</p><h2 id="console-title">Connection activity</h2></div>
+            <div class="console-actions"><span id="console-count" class="count-pill">0 entries</span><button id="clear-console" class="button button-quiet" type="button">Clear console</button></div>
+          </div>
+          <div id="console" class="console" role="log" aria-live="polite" aria-relevant="additions">
+            <p class="console-empty">Activity will appear here when you connect.</p>
+          </div>
+        </section>
+        <footer class="footer-note"><span>PyNest speaks plain WebSocket frames.</span><code>{ "event": "name", "data": {} }</code><a href="https://pynest.dev/docs/websockets" target="_blank" rel="noreferrer">WebSocket docs ↗</a></footer>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
