@@ -11,6 +11,7 @@ from pynest.cli.commands.generate import (
     run_controller_command,
     run_database_command,
     run_module_command,
+    run_ratelimit_command,
     run_resource_command,
     run_service_command,
 )
@@ -46,7 +47,8 @@ def create_parser() -> argparse.ArgumentParser:
             "  pynest g service users\n"
             "  pynest g resource users\n"
             "  pynest g config\n"
-            "  pynest g database"
+            "  pynest g database\n"
+            "  pynest g ratelimit [--memory | --redis]"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -140,6 +142,13 @@ def create_parser() -> argparse.ArgumentParser:
             "Generate SQLAlchemy database module and model base files.",
             False,
         ),
+        (
+            "ratelimit",
+            ("rl",),
+            "Generate and register rate-limit setup.",
+            "Generate in-memory or Redis-backed rate-limit module setup.",
+            False,
+        ),
     )
 
     for name, aliases, help_text, description, takes_name in generators:
@@ -154,6 +163,23 @@ def create_parser() -> argparse.ArgumentParser:
                 "name",
                 help=f"Name of the {name}.",
             )
+        elif name == "ratelimit":
+            storage_group = component_parser.add_mutually_exclusive_group()
+            storage_group.add_argument(
+                "--memory",
+                dest="storage",
+                action="store_const",
+                const="memory",
+                help="Use process-local in-memory storage (the default).",
+            )
+            storage_group.add_argument(
+                "--redis",
+                dest="storage",
+                action="store_const",
+                const="redis",
+                help="Use shared Redis-backed storage.",
+            )
+            component_parser.set_defaults(storage="memory")
 
     return parser
 
@@ -174,6 +200,8 @@ def _get_command_handlers() -> dict[str, CommandHandler]:
         "cfg": run_config_command,
         "database": run_database_command,
         "db": run_database_command,
+        "ratelimit": run_ratelimit_command,
+        "rl": run_ratelimit_command,
     }
 
 
@@ -191,6 +219,9 @@ def _dispatch_command(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
+
+        if args.generator in ("ratelimit", "rl"):
+            return handler(storage=args.storage)
 
         return handler(getattr(args, "name", None))
 

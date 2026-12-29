@@ -258,6 +258,20 @@ The config generator registers `ConfigModule` and creates a local `.env` from
 setup if it is missing. Install SQLAlchemy support with
 `pip install "pynest-framework[sqlalchemy]"`.
 
+Generate rate-limit setup with in-memory storage (the default), or use Redis
+for counters shared by multiple workers and servers:
+
+```bash
+pynest g ratelimit
+pynest g ratelimit --memory
+pynest g ratelimit --redis
+```
+
+The command creates `src/<package>/ratelimit/ratelimit_module.py` and imports
+its `RateLimitModule` into `AppModule`. The generated file includes route-level
+and global `RateLimitGuard` registration examples. Redis mode reads `REDIS_URL`
+and needs `pip install "pynest-framework[redis]"`.
+
 You can also use the shorthand command:
 
 ```bash

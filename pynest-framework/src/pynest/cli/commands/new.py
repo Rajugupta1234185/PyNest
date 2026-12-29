@@ -299,11 +299,16 @@ Open <http://127.0.0.1:8000/> for the starter route and <http://127.0.0.1:8000/d
 pynest generate resource orders
 pynest generate config
 pynest generate database
+pynest generate ratelimit
+pynest generate ratelimit --redis
 ```
 
 Generated resources and modules are registered in `AppModule`. The database
 generator creates SQLAlchemy setup and configuration files; install the
-optional integration with `pip install "pynest-framework[sqlalchemy]"`.
+optional integration with `pip install "pynest-framework[sqlalchemy]"`. The
+rate-limit generator defaults to process-local memory storage. Pass `--redis`
+to generate shared Redis storage; install it with
+`pip install "pynest-framework[redis]"`.
 
 ## Test
 

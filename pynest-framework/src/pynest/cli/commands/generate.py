@@ -768,6 +768,129 @@ class Base(DeclarativeBase):
     }
 
 
+def create_ratelimit_module(
+    storage: str = "memory",
+    directory: str | Path | None = None,
+) -> Path:
+    """Create and register in-memory or Redis-backed rate-limit setup."""
+    if storage not in {"memory", "redis"}:
+        raise ValueError("Rate-limit storage must be 'memory' or 'redis'.")
+
+    project_root, package_name = _find_project_root(
+        Path(directory) if directory is not None else None
+    )
+    ratelimit_dir = project_root / "src" / package_name / "ratelimit"
+    module_path = ratelimit_dir / "ratelimit_module.py"
+    if module_path.exists():
+        raise FileExistsError(
+            f"Generated file already exists: {module_path}"
+        )
+
+    root_file, root_source = _register_in_root(
+        project_root,
+        package_name,
+        "ratelimit",
+        "RateLimitModule",
+    )
+
+    if storage == "redis":
+        module_source = '''"""Shared Redis-backed rate-limit configuration."""
+
+import os
+
+from pynest import (
+    Module,
+    RateLimitModule as PyNestRateLimitModule,
+    RedisModule,
+)
+
+
+redis_module = RedisModule.for_root(
+    url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+    name="ratelimit",
+)
+rate_limit_config = PyNestRateLimitModule.for_root(
+    limit=100,
+    ttl=60,
+    storage="redis",
+    redis_name="ratelimit",
+    imports=(redis_module,),
+    is_global=True,
+)
+
+
+@Module(imports=(rate_limit_config,))
+class RateLimitModule:
+    """Configure shared Redis-backed rate limits."""
+'''
+        install_hint = (
+            'Install Redis support with '
+            'pip install "pynest-framework[redis]".'
+        )
+    else:
+        module_source = '''"""Process-local in-memory rate-limit configuration."""
+
+from pynest import Module, RateLimitModule as PyNestRateLimitModule
+
+
+rate_limit_config = PyNestRateLimitModule.for_root(
+    limit=100,
+    ttl=60,
+    storage="memory",
+    is_global=True,
+)
+
+
+@Module(imports=(rate_limit_config,))
+class RateLimitModule:
+    """Configure process-local in-memory rate limits."""
+'''
+        install_hint = None
+
+    module_source += '''
+
+# Route or controller registration:
+# from pynest import RateLimitGuard, Throttle, UseGuards
+# @UseGuards(RateLimitGuard)
+# @Throttle(limit=5, ttl=60, name="login")
+#
+# To apply the default limit globally, add RateLimitGuard to the
+# create_fastapi_app call in main.py:
+# from pynest import RateLimitGuard
+# app = create_fastapi_app(
+#     container=Container(),
+#     modules=[AppModule],
+#     global_guards=(RateLimitGuard,),
+# )
+# is_global=True above makes the provider available to the app; it does
+# not register the guard globally by itself.
+'''
+
+    feature_dir = project_root / "src" / package_name / "ratelimit"
+    init_file = feature_dir / "__init__.py"
+    directory_preexisted = feature_dir.exists()
+    init_preexisted = init_file.exists()
+    module_file = _create_feature_file(
+        name="ratelimit",
+        filename="ratelimit_module.py",
+        source=module_source,
+        directory=project_root,
+    )
+    try:
+        _write_updated_source(root_file, root_source)
+    except Exception:
+        module_file.unlink(missing_ok=True)
+        if not init_preexisted:
+            init_file.unlink(missing_ok=True)
+        if not directory_preexisted and feature_dir.exists():
+            feature_dir.rmdir()
+        raise
+
+    if install_hint:
+        print(install_hint)
+    return module_file
+
+
 def create_resource(
     name: str,
     directory: str | Path | None = None,
@@ -1046,5 +1169,28 @@ def run_database_command(name: str | None = None) -> int:
     print(
         'Install the optional integration with '
         'pip install "pynest-framework[sqlalchemy]".'
+    )
+    return 0
+
+
+def run_ratelimit_command(storage: str = "memory") -> int:
+    """Generate the application's rate-limit module setup."""
+    try:
+        module_file = create_ratelimit_module(storage=storage)
+    except (
+        ValueError,
+        SyntaxError,
+        FileExistsError,
+        FileNotFoundError,
+        OSError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Created {storage} rate-limit module: {module_file}")
+    print("Registered RateLimitModule in the root AppModule.")
+    print(
+        "Add @UseGuards(RateLimitGuard) to a controller or route, or "
+        "follow the comments in ratelimit_module.py to register it globally."
     )
     return 0
