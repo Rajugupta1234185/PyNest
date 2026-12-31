@@ -14,6 +14,7 @@ class RateLimitOptions:
     prefix: str = "pynest:ratelimit"
     redis_name: str = "default"
     key_func: RateLimitKeyFunc | None = None
+    client_identifier: str = "ip"
     is_global: bool = False
 
     def __post_init__(self):
@@ -45,3 +46,8 @@ class RateLimitOptions:
 
         if self.key_func is not None and not callable(self.key_func):
             raise ValueError("key_func must be callable.")
+
+        if self.client_identifier not in {"ip", "connection", "user"}:
+            raise ValueError(
+                "client_identifier must be 'ip', 'connection', or 'user'."
+            )

@@ -33,6 +33,7 @@ from pynest.core.websocket_rooms import (
     WebSocketRoomManager,
     WebSocketConnection,
 )
+from pynest.core.websocket_adapter import WebSocketAdapter, MemoryWebSocketAdapter
 from pynest.core.websocket_module import WebSocketModule
 
 # Module definitions
@@ -165,6 +166,7 @@ from pynest.integrations import (
 from pynest.integrations.redis import (
     RedisModule,
     RedisOptions,
+    RedisWebSocketAdapter,
     get_redis_client_token,
     ping_redis,
 )
@@ -340,6 +342,8 @@ __all__ = [
     "WebSocketRoomManager",
     "WebSocketConnection",
     "WebSocketModule",
+    "WebSocketAdapter",
+    "MemoryWebSocketAdapter",
 
     # Logging
     "LoggerModule",
@@ -384,6 +388,7 @@ __all__ = [
     # Redis
     "RedisModule",
     "RedisOptions",
+    "RedisWebSocketAdapter",
     "get_redis_client_token",
     "ping_redis",
 

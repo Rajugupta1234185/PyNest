@@ -428,6 +428,7 @@ class WebSocketGatewayManager:
         self._initialized_gateways = []
 
         try:
+            await self.room_manager.initialize()
             for definition in self._definitions:
                 gateway_class = definition["class"]
                 module_class = definition["module"]
@@ -481,6 +482,11 @@ class WebSocketGatewayManager:
             logger.exception(
                 "WebSocket gateway initialization failed."
             )
+
+            try:
+                await self.room_manager.shutdown()
+            except Exception:
+                logger.exception("Error rolling back WebSocket adapter initialization.")
 
             for gateway_class, gateway, managed_by_container in reversed(
                 self._initialized_gateways
@@ -550,6 +556,13 @@ class WebSocketGatewayManager:
                         first_error = exception
 
         finally:
+            try:
+                await self.room_manager.shutdown()
+            except Exception as exception:
+                logger.exception("Error shutting down WebSocket adapter.")
+                if first_error is None:
+                    first_error = exception
+
             self._initialized_gateways.clear()
             self._instances.clear()
             self._initialized = False
@@ -628,6 +641,7 @@ class WebSocketGatewayManager:
                 # room manager immediately after accepting it.
                 await self.room_manager.register_connection(
                     websocket,
+                    user_id=self._authenticated_user_id(websocket),
                     gateway=gateway_class,
                     namespace=definition["path"],
                 )
@@ -721,6 +735,22 @@ class WebSocketGatewayManager:
                 await connection_context.close()
 
         return endpoint
+
+    @staticmethod
+    def _authenticated_user_id(websocket):
+        """Read only an identity attached by server-side authentication."""
+        user = getattr(websocket, "scope", {}).get("user")
+        if user is None:
+            user = getattr(websocket, "state", None)
+            user = getattr(user, "user", None)
+        if not bool(getattr(user, "is_authenticated", False)):
+            return None
+        user_id = getattr(user, "id", None)
+        if user_id is None:
+            user_id = getattr(user, "sub", None)
+        if user_id is None:
+            return None
+        return str(user_id)
 
     # --------------------------------------------------
     # Incoming messages
@@ -850,7 +880,10 @@ class WebSocketGatewayManager:
                     {
                         "event": "error",
                         "data": {
+                            "code": exception.code,
                             "message": str(exception),
+                            "limit": exception.limit,
+                            "remaining": exception.remaining,
                             "retry_after": exception.retry_after,
                         },
                     }

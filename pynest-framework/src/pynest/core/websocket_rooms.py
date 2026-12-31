@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 from fastapi import WebSocket
 
+from pynest.core.websocket_adapter import MemoryWebSocketAdapter
+
 
 logger = logging.getLogger("pynest.websocket.rooms")
 
@@ -23,13 +25,65 @@ class WebSocketConnection:
 class WebSocketManager:
     """Application-scoped connection, user, and room registry."""
 
-    def __init__(self):
+    def __init__(self, adapter=None):
         self.send_timeout = 5.0
+        self.adapter = adapter or MemoryWebSocketAdapter()
+        self._adapter_initialized = False
         self._connections: dict[str, WebSocketConnection] = {}
         self._client_ids: dict[WebSocket, str] = {}
         self._users: dict[str, set[str]] = {}
         self._rooms: dict[tuple[str, str], set[str]] = {}
         self._lock = asyncio.Lock()
+
+    def set_adapter(self, adapter):
+        """Select the transport before the application starts."""
+        if self._adapter_initialized:
+            raise RuntimeError("WebSocket adapter is already initialized.")
+        from pynest.core.websocket_adapter import WebSocketAdapter
+
+        if not isinstance(adapter, WebSocketAdapter):
+            raise TypeError("adapter must implement WebSocketAdapter.")
+        self.adapter = adapter
+
+    async def initialize(self):
+        if self._adapter_initialized:
+            return
+        await self.adapter.initialize(self)
+        self._adapter_initialized = True
+
+    async def shutdown(self):
+        if not self._adapter_initialized:
+            return
+        self._adapter_initialized = False
+        await self.adapter.shutdown()
+
+    async def _publish(self, event_type: str, target: dict, event: str, data):
+        try:
+            await self.adapter.publish(
+                event_type,
+                target,
+                {"event": event, "data": data},
+            )
+        except Exception:
+            logger.exception(
+                "WebSocket distributed publish failed; local delivery completed."
+            )
+
+    async def _dispatch_adapter_event(self, event_type, target, payload):
+        event = payload.get("event")
+        data = payload.get("data")
+        if event_type == "broadcast":
+            return await self._send_to_all_local(event, data, target.get("namespace"))
+        if event_type == "room":
+            return await self._send_to_room_local(
+                target["room"], event, data, target.get("namespace", "/")
+            )
+        if event_type == "user":
+            return await self._send_to_user_local(
+                target["user_id"], event, data, target.get("namespace")
+            )
+        logger.warning("Ignoring unsupported distributed WebSocket event type %r", event_type)
+        return 0
 
     @staticmethod
     def _validate_room(room: str):
@@ -273,6 +327,11 @@ class WebSocketManager:
     ) -> int:
         self._validate_room(room)
         self._validate_event(event)
+        recipients_count = await self._send_to_room_local(room, event, data, namespace)
+        await self._publish("room", {"room": room, "namespace": namespace}, event, data)
+        return recipients_count
+
+    async def _send_to_room_local(self, room, event, data, namespace):
         async with self._lock:
             ids = set()
             ids.update(self._rooms.get((namespace, room), ()))
@@ -305,6 +364,11 @@ class WebSocketManager:
         if user_id is None:
             raise ValueError("user_id must be a non-empty string")
         self._validate_event(event)
+        recipients_count = await self._send_to_user_local(user_id, event, data, namespace)
+        await self._publish("user", {"user_id": user_id, "namespace": namespace}, event, data)
+        return recipients_count
+
+    async def _send_to_user_local(self, user_id, event, data, namespace):
         async with self._lock:
             recipients = tuple(
                 self._connections[item]
@@ -322,12 +386,23 @@ class WebSocketManager:
         namespace: str | None = None,
     ) -> int:
         self._validate_event(event)
+        recipients_count = await self._send_to_all_local(event, data, namespace)
+        await self._publish("broadcast", {"namespace": namespace}, event, data)
+        return recipients_count
+
+    async def _send_to_all_local(self, event, data, namespace):
         async with self._lock:
             recipients = tuple(
                 info for info in self._connections.values()
                 if namespace is None or info.namespace == namespace
             )
         return await self._send(recipients, event, data)
+
+    async def emit_to_connection(self, connection, event: str, data=None) -> bool:
+        """Send to one local connection; connection IDs are instance-local."""
+        self._validate_event(event)
+        info = await self._resolve_info(connection)
+        return bool(info and await self._send((info,), event, data))
 
     async def broadcast(self, event: str, data=None, *, namespace: str | None = None) -> int:
         return await self.broadcast_to_all(event, data, namespace=namespace)

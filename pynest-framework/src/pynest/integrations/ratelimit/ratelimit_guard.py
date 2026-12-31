@@ -6,6 +6,7 @@ import time
 from fastapi import HTTPException
 
 from pynest.core.guards import CanActivate
+from pynest.core.exceptions import WebSocketRateLimitExceeded
 
 from .ratelimit_service import RateLimitService
 
@@ -82,9 +83,28 @@ class RateLimitGuard(CanActivate):
             if inspect.isawaitable(client_key):
                 client_key = await client_key
 
+        elif options.client_identifier == "connection":
+            # The WebSocket object is framework-owned and unique to this
+            # accepted connection; it is never taken from message payload.
+            client_key = f"connection:{id(source)}"
+        elif options.client_identifier == "user":
+            user = getattr(source, "user", None)
+            if user is None:
+                user = getattr(getattr(source, "state", None), "user", None)
+            authenticated = bool(getattr(user, "is_authenticated", False))
+            user_id = None
+            if authenticated:
+                user_id = getattr(user, "id", None)
+                if user_id is None:
+                    user_id = getattr(user, "sub", None)
+            if user_id is None:
+                # Safely isolate unauthenticated sockets by connection.
+                client_key = f"anonymous:{id(source)}"
+            else:
+                client_key = f"user:{user_id}"
         else:
             client = getattr(source, "client", None)
-            client_key = getattr(client, "host", None) or "unknown"
+            client_key = f"ip:{getattr(client, 'host', None) or 'unknown'}"
 
         if not isinstance(client_key, str) or not client_key.strip():
             raise ValueError(
@@ -217,4 +237,11 @@ class RateLimitGuard(CanActivate):
         # GuardConsumer returns False to stop handler execution.
         # WebSocketGatewayManager then sends the error event and
         # continues receiving messages on the existing connection.
-        return False
+        limiting = min(
+            rejected,
+            key=lambda result: (result.remaining, -result.retry_after),
+        )
+        raise WebSocketRateLimitExceeded(
+            retry_after=max(0, math.ceil(limiting.retry_after)),
+            limit=limiting.limit,
+        )

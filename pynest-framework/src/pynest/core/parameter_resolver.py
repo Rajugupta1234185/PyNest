@@ -15,7 +15,12 @@ class ParameterResolver:
         source = metadata.source
 
         if source == "request":
-            return request
+            django_request = getattr(
+                getattr(request, "state", None),
+                "django_request",
+                None,
+            )
+            return django_request or request
 
         if source == "current_user":
             user = getattr(request.state, "user", None)

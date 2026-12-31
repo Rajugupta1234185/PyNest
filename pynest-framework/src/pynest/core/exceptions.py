@@ -29,8 +29,11 @@ class RouteConflictException(Exception):
 
 
 class WebSocketRateLimitExceeded(Exception):
-    def __init__(self, retry_after: int):
+    def __init__(self, retry_after: int, limit: int = 0):
         self.retry_after = retry_after
+        self.limit = limit
+        self.remaining = 0
+        self.code = "RATE_LIMIT_EXCEEDED"
         super().__init__(
             "Too many requests. Please try again later."
         )

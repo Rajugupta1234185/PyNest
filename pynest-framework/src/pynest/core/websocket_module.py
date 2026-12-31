@@ -15,6 +15,10 @@ class WebSocketModule:
         *,
         playground: bool = False,
         playground_path: str = "/websocket",
+        adapter: str = "memory",
+        redis=None,
+        redis_name: str = "default",
+        namespace: str = "pynest",
     ) -> DynamicModule:
         """Configure optional browser tooling for the WebSocket runtime.
 
@@ -29,4 +33,8 @@ class WebSocketModule:
         return WebSocketPlaygroundModule.for_root(
             playground=playground,
             playground_path=playground_path,
+            adapter=adapter,
+            redis=redis,
+            redis_name=redis_name,
+            namespace=namespace,
         )

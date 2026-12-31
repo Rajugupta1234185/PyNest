@@ -8,7 +8,7 @@ from .ratelimit import (
     RateLimitResult, RateLimitService, RateLimitGuard, RateLimitModule,
     Throttle, SkipThrottle,
 )
-from .redis import RedisModule, RedisOptions, get_redis_client_token, ping_redis
+from .redis import RedisModule, RedisOptions, RedisWebSocketAdapter, get_redis_client_token, ping_redis
 from .sqlalchemy import (
     SQLAlchemyModule, SQLAlchemyOptions, SQLAlchemySessionFactoryToken,
     get_sqlalchemy_session_factory_token,
@@ -29,7 +29,7 @@ __all__ = [
     "MemoryRateLimitStore", "RedisRateLimitStore", "RateLimitStore",
     "RateLimitOptions", "RateLimitResult", "RateLimitService", "RateLimitGuard",
     "RateLimitModule", "Throttle", "SkipThrottle",
-    "RedisModule", "RedisOptions", "get_redis_client_token", "ping_redis",
+    "RedisModule", "RedisOptions", "RedisWebSocketAdapter", "get_redis_client_token", "ping_redis",
     "SQLAlchemyModule", "SQLAlchemyOptions", "SQLAlchemySessionFactoryToken",
     "get_sqlalchemy_session_factory_token",
 ]

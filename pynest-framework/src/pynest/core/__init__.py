@@ -17,6 +17,7 @@ from .exceptions import (
 from .guards import CanActivate
 from .roles_guard import RolesGuard
 from .websocket_rooms import WebSocketManager, WebSocketRoomManager, WebSocketGatewayBase
+from .websocket_adapter import WebSocketAdapter, MemoryWebSocketAdapter
 from .websocket_module import WebSocketModule
 
 __all__ = [
@@ -40,4 +41,6 @@ __all__ = [
     "WebSocketRoomManager",
     "WebSocketGatewayBase",
     "WebSocketModule",
+    "WebSocketAdapter",
+    "MemoryWebSocketAdapter",
 ]

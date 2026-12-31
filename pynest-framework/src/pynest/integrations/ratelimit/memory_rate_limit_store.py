@@ -14,10 +14,14 @@ class MemoryRateLimitStore(RateLimitStore):
     Counters are updated only if every policy allows the request.
     """
 
-    def __init__(self):
+    def __init__(self, *, max_entries: int = 100_000):
+        if isinstance(max_entries, bool) or not isinstance(max_entries, int) or max_entries < 1:
+            raise ValueError("max_entries must be a positive integer.")
         self._lock = asyncio.Lock()
         self._fixed_windows = {}
         self._sliding_windows = defaultdict(deque)
+        self._expirations = {}
+        self._max_entries = max_entries
 
     async def consume_many(
         self,
@@ -31,6 +35,14 @@ class MemoryRateLimitStore(RateLimitStore):
         now = time.monotonic()
 
         async with self._lock:
+            # Expire untouched keys too, so quiet clients do not leave stale
+            # entries behind indefinitely.
+            for storage_key, expires_at in tuple(self._expirations.items()):
+                if now >= expires_at:
+                    self._fixed_windows.pop(storage_key, None)
+                    self._sliding_windows.pop(storage_key, None)
+                    self._expirations.pop(storage_key, None)
+
             evaluations = []
             all_allowed = True
 
@@ -74,10 +86,10 @@ class MemoryRateLimitStore(RateLimitStore):
                     })
 
                 elif strategy == "sliding":
-                    requests = self._sliding_windows[storage_key]
+                    requests = self._sliding_windows.get(storage_key, ())
                     cutoff = now - ttl
 
-                    while requests and requests[0] <= cutoff:
+                    while isinstance(requests, deque) and requests and requests[0] <= cutoff:
                         requests.popleft()
 
                     count = len(requests)
@@ -122,12 +134,16 @@ class MemoryRateLimitStore(RateLimitStore):
                             evaluation["window_start"],
                             count,
                         )
+                        self._expirations[evaluation["key"]] = (
+                            evaluation["window_start"] + evaluation["ttl"]
+                        )
 
                     else:
-                        requests = self._sliding_windows[
-                            evaluation["key"]
-                        ]
+                        requests = self._sliding_windows.setdefault(
+                            evaluation["key"], deque()
+                        )
                         requests.append(now)
+                        self._expirations[evaluation["key"]] = now + evaluation["ttl"]
                         count += 1
 
                         retry_after = max(
@@ -150,9 +166,23 @@ class MemoryRateLimitStore(RateLimitStore):
                     )
                 )
 
+            # Bound memory under high-cardinality client identifiers. Expiry
+            # cleanup above preserves active windows; oldest inserted entries
+            # are evicted only when the configured safety ceiling is reached.
+            while len(self._fixed_windows) + len(self._sliding_windows) > self._max_entries:
+                if self._fixed_windows:
+                    key_to_remove = next(iter(self._fixed_windows))
+                    self._fixed_windows.pop(key_to_remove)
+                    self._expirations.pop(key_to_remove, None)
+                elif self._sliding_windows:
+                    key_to_remove = next(iter(self._sliding_windows))
+                    self._sliding_windows.pop(key_to_remove)
+                    self._expirations.pop(key_to_remove, None)
+
             return results
 
     async def clear(self) -> None:
         async with self._lock:
             self._fixed_windows.clear()
             self._sliding_windows.clear()
+            self._expirations.clear()

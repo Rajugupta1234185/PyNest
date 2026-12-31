@@ -46,6 +46,10 @@ redis = [
     "redis>=5.0,<8.0",
 ]
 
+django = [
+    "Django>=4.2,<6.0",
+]
+
 scheduler = [
     "croniter>=6.0,<7.0",
 ]

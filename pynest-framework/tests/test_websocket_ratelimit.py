@@ -157,6 +157,20 @@ def test_gateway_throttle_applies_across_all_messages():
             assert_rate_limited(send_message(websocket, "first"))
 
 
+def test_websocket_limit_error_has_structured_details():
+    with create_test_client([GatewayLimitGateway]) as client:
+        with client.websocket_connect("/gateway-limit") as websocket:
+            send_message(websocket, "first")
+            send_message(websocket, "second")
+            response = send_message(websocket, "first")
+
+    assert response["event"] == "error"
+    assert response["data"]["code"] == "RATE_LIMIT_EXCEEDED"
+    assert response["data"]["limit"] == 2
+    assert response["data"]["remaining"] == 0
+    assert response["data"]["retry_after"] > 0
+
+
 def test_gateway_throttle_is_shared_between_connections():
     with create_test_client(
         [GatewayLimitGateway],

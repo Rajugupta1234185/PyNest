@@ -33,6 +33,7 @@ from fastapi.responses import (
 )
 
 from fastapi.encoders import jsonable_encoder
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
 from pydantic import TypeAdapter
 
@@ -98,9 +99,10 @@ def _get_websocket_playground_options(module_registry):
     if not configured_modules:
         return None
 
-    return module_registry.resolve(
-        configured_modules[0],
-        WebSocketPlaygroundOptions,
+    module_class = configured_modules[0]
+    return (
+        module_class,
+        module_registry.resolve(module_class, WebSocketPlaygroundOptions),
     )
 
 
@@ -112,6 +114,7 @@ def create_fastapi_app(
     pipes: list[type] | None = None,
     middlewares: list[type] | None = None,
     global_guards: list[type] | tuple[type, ...] | None = None,
+    _sync_controller_threadpool: bool = False,
     **fastapi_options,
 ) -> FastAPI:
 
@@ -267,6 +270,9 @@ def create_fastapi_app(
         if websocket_manager_modules
         else None
     )
+    websocket_playground_configuration = _get_websocket_playground_options(
+        module_registry
+    )
 
     # -----------------------------------------
     # 6.1 Detect SchedulerModule
@@ -385,6 +391,19 @@ def create_fastapi_app(
             # -----------------------------------------
 
             await container.initialize()
+
+            if (
+                websocket_manager is not None
+                and websocket_playground_configuration is not None
+            ):
+                from pynest.core.websocket_adapter import WebSocketAdapter
+
+                adapter_module, _ = websocket_playground_configuration
+                adapter = await module_registry.resolve_async(
+                    adapter_module,
+                    WebSocketAdapter,
+                )
+                websocket_manager.room_manager.set_adapter(adapter)
 
             # -----------------------------------------
             # 8.2 Initialize WebSocket gateways
@@ -521,8 +540,10 @@ def create_fastapi_app(
 
     websocket_manager.register_routes()
 
-    playground_options = _get_websocket_playground_options(
-        module_registry
+    playground_options = (
+        websocket_playground_configuration[1]
+        if websocket_playground_configuration is not None
+        else None
     )
     if playground_options is not None and playground_options.enabled:
         register_websocket_playground(
@@ -1259,15 +1280,24 @@ def create_fastapi_app(
                     # -----------------------------------------
 
                     async def execute_handler():
-
+                        if (
+                            _sync_controller_threadpool
+                            and not inspect.iscoroutinefunction(handler)
+                        ):
+                            result = await run_in_threadpool(
+                                handler,
+                                *bound_arguments.args[1:],
+                                **bound_arguments.kwargs,
+                            )
+                            if inspect.isawaitable(result):
+                                result = await result
+                            return result
                         result = handler(
                             *bound_arguments.args[1:],
                             **bound_arguments.kwargs,
                         )
-
                         if inspect.isawaitable(result):
                             result = await result
-
                         return result
 
                     # -----------------------------------------
@@ -1393,6 +1423,46 @@ def create_fastapi_app(
                 # -----------------------------------------
                 # 21. Response serialization
                 # -----------------------------------------
+
+                is_django_response = any(
+                    base.__module__.startswith("django.http")
+                    for base in type(result).__mro__
+                )
+                if (
+                    is_django_response
+                    and hasattr(result, "status_code")
+                    and hasattr(result, "headers")
+                ):
+                    django_response = result
+                    if (
+                        hasattr(django_response, "is_rendered")
+                        and not django_response.is_rendered
+                    ):
+                        await run_in_threadpool(django_response.render)
+                    django_headers = dict(django_response.headers.items())
+                    if getattr(django_response, "streaming", False):
+                        content = django_response.streaming_content
+                        if not isinstance(content, AsyncIterable):
+                            content = iterate_in_threadpool(content)
+                        result = StreamingResponse(
+                            content,
+                            status_code=django_response.status_code,
+                            headers=django_headers,
+                        )
+                    else:
+                        result = Response(
+                            content=django_response.content,
+                            status_code=django_response.status_code,
+                            headers=django_headers,
+                        )
+                    for morsel in getattr(
+                        getattr(django_response, "cookies", None),
+                        "values",
+                        lambda: (),
+                    )():
+                        result.raw_headers.append(
+                            (b"set-cookie", morsel.OutputString().encode("latin-1"))
+                        )
 
                 if (
                     response_adapter is not None

@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -107,6 +108,16 @@ def test_default_options():
 def test_invalid_options_are_rejected(kwargs):
     with pytest.raises(ValueError):
         RateLimitOptions(**kwargs)
+
+
+@pytest.mark.parametrize("client_identifier", ["ip", "connection", "user"])
+def test_client_identifier_options_accept_supported_strategies(client_identifier):
+    assert RateLimitOptions(client_identifier=client_identifier).client_identifier == client_identifier
+
+
+def test_client_identifier_options_reject_unknown_strategy():
+    with pytest.raises(ValueError):
+        RateLimitOptions(client_identifier="payload")
 
 
 # ---------------------------------------------------------
@@ -239,6 +250,17 @@ async def test_memory_fixed_window_isolates_keys():
     )
 
     assert result.allowed is True
+
+
+@pytest.mark.asyncio
+async def test_memory_store_is_atomic_for_concurrent_requests():
+    store = MemoryRateLimitStore()
+    results = await asyncio.gather(*(
+        store.consume("one-client", limit=7, ttl=60, strategy="fixed")
+        for _ in range(30)
+    ))
+
+    assert sum(result.allowed for result in results) == 7
 
 
 # ---------------------------------------------------------

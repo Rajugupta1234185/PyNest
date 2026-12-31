@@ -24,6 +24,7 @@ class RateLimitModule:
         prefix: str = "pynest:ratelimit",
         redis_name: str = "default",
         key_func=None,
+        client_identifier: str = "ip",
         imports=(),
         is_global: bool = False,
     ) -> DynamicModule:
@@ -36,6 +37,7 @@ class RateLimitModule:
             prefix=prefix,
             redis_name=redis_name,
             key_func=key_func,
+            client_identifier=client_identifier,
             is_global=is_global,
         )
 
